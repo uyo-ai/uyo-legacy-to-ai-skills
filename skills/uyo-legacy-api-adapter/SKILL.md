@@ -6,6 +6,13 @@ display_name_en: Non-Invasive Legacy API Adapter Layer (uyo)
 description: Generates a non-invasive intermediate Adapter/Facade layer (by uyo) that bridges existing business APIs/services to standardized MCP tools. Enforces On-Behalf-Of (OBO) user identity passthrough, internal RBAC and data-scope verification, input validation, PII redaction, response truncation, server-side HITL confirmation token verification, idempotency, and audit logging. Ships reference templates for TypeScript/Node, Java Spring Boot, Python FastAPI/FastMCP, and Go Gin. Use when implementing an intermediate adapter class for legacy endpoints (中间适配类、适配已有业务接口、权限透传、敏感字段脱敏、人工确认凭证校验).
 description_zh: 非侵入式传统业务接口中间适配层 Skill。统一收口 OBO 当前登录用户身份透传、RBAC 与行级数据范围校验、敏感字段脱敏、响应截断、L2/L3 服务端单次 confirmationToken 校验与全量审计日志，内置 TypeScript/Java/Python/Go 参考模板。
 description_en: Generates a non-invasive 8-stage intermediate Adapter layer bridging legacy business APIs to MCP tools with OBO user auth, RBAC checks, PII redaction, server-side HITL confirmation tokens, and audit logging (TS/Java/Python/Go templates).
+author: uyo
+examples_zh:
+  - "基于确认后的 tool-manifest.json 为 Spring Boot 订单服务生成非侵入式中间适配类和单元测试"
+  - "用 TypeScript 生成带 OBO 鉴权、手机号脱敏和单次 confirmationToken 防重放校验的 MCP Adapter"
+examples_en:
+  - "Generate non-invasive Spring Boot Adapter classes and unit tests from our validated tool-manifest.json"
+  - "Implement a TypeScript MCP Adapter with OBO auth, PII masking, single-use confirmation tokens, and audit logs"
 metadata:
   author: uyo
 ---

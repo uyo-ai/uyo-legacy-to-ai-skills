@@ -6,6 +6,13 @@ display_name_en: Native-Style AI Workbench & Provider Settings (uyo)
 description: Designs and implements a native-style AI chat workbench (AI-first centerpiece dialog with model selector, web search toggle, and thinking-level controls; homepage console fusion; global Cmd+K trigger; contextual side drawer) plus an admin-only Model Provider Configuration page—strictly inheriting the host business system's UI design tokens and component library. Includes tool execution status cards, structured business result cards, and L2/L3 Human-in-the-Loop (HITL) confirmation dialogs wired to MCP / AG-UI protocols. Authored by uyo. Use when building a native-style AI chat workbench or model provider settings page inside an existing admin/SaaS/ERP/CRM frontend (符合当前系统 UI 风格的 AI 对话工作台、模型切换、联网开关、思考等级、模型供应商配置页面、工具调用状态卡片、人工确认弹窗).
 description_zh: 贴合当前业务系统 UI 风格的 AI 对话工作台与模型供应商配置 Skill。先提取宿主 Design Tokens 并生成首页（H1-H3）与业务页（B1 悬浮入口引用当前页/B2 分屏抽屉）风格示例图供确认，再生成支持选模型、思考等级、联网 DLP 开关与 L2/L3 人工确认卡片的原生前端及管理员模型供应商配置页。
 description_en: Designs and builds a native-style AI chat workbench inheriting host UI design tokens—enforcing a UI Style Preview Gate for Homepage and Business Module presets (floating page-ref launcher & split drawer), runtime composer controls, HITL cards, and an admin-only Model Provider Configuration page.
+author: uyo
+examples_zh:
+  - "先提取当前 Ant Design 项目的主题 Token，生成首页 AI 对话页和业务页悬浮入口的风格示例图让我确认"
+  - "按照确认后的风格实现原生 AI 对话工作台（支持切模型、思考等级、联网 DLP 开关）和管理员模型供应商配置页"
+examples_en:
+  - "Extract our host design tokens and generate Homepage and Business Module UI preview mockups before coding"
+  - "Build a native-style AI workbench with model/thinking/web-search controls, floating page-reference launcher, and Model Provider settings"
 metadata:
   author: uyo
 ---

@@ -132,6 +132,7 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     assert.match(fm, /^description:\s*.{20,}/m, `${dir.name}/SKILL.md must have a non-trivial description`);
     assert.match(fm, /^description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_zh`);
     assert.match(fm, /^description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_en`);
+    assert.match(fm, /^author:\s*uyo$/m, `${dir.name}/SKILL.md must include top-level author: uyo`);
     assert.match(fm, /author:\s*uyo/m, `${dir.name}/SKILL.md must include author: uyo`);
   }
 });

@@ -6,6 +6,13 @@ display_name_en: Legacy API Audit & Governance Gate (uyo)
 description: Read-only audit and governance planning skill by uyo for legacy business systems. Scans existing OpenAPI/Swagger specs or backend controllers/routes, groups endpoints into LLM-friendly business tools, classifies L0-L3 risk and Human-in-the-Loop (HITL) confirmation requirements, surfaces internal permission/data-scope/PII rules to verify, estimates effort, and enforces a mandatory human sign-off gate before any code changes. Use when auditing legacy APIs for AI enablement, assessing permissions and HITL rules, or estimating AI modernization workload (存量接口盘点、权限评估、人工确认分级、AI 改造功能清单与工作量评估).
 description_zh: 传统业务系统只读盘点与治理评估 Skill。自动扫描存量 OpenAPI/Swagger 或后端路由，梳理业务功能清单、划分 L0-L3 风险与人工确认（HITL）分级、核对内部权限/数据范围/脱敏规范并估算工作量，强制人工签字确认后再进入开发。
 description_en: Read-only audit and governance planning skill for legacy business APIs. Scans OpenAPI specs or backend routes, classifies L0-L3 risk and HITL rules, surfaces RBAC/PII governance items, estimates effort, and enforces human sign-off before coding.
+author: uyo
+examples_zh:
+  - "扫描项目的 openapi.json，输出 AI 化改造清单、L0-L3 风险分级与人天评估报告"
+  - "只读盘点订单和客户模块 Controller，列出所有需要 OBO 权限校验、脱敏和人工确认的接口"
+examples_en:
+  - "Scan openapi.json and produce an L0-L3 risk, RBAC/PII governance, and effort assessment report for sign-off"
+  - "Audit our backend controllers read-only to decide which endpoints should be exposed as MCP tools vs denied"
 metadata:
   author: uyo
 ---

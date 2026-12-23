@@ -6,6 +6,14 @@ display_name_en: Legacy Business System to AI Workbench Orchestrator (uyo)
 description: End-to-end orchestrator by uyo for modernizing a legacy business system (ERP, CRM, OA, SaaS, Admin) into a governed AI chat workbench backed by standardized MCP tools and non-invasive API adapters. Enforces a mandatory read-only audit, risk/permission/HITL evaluation, effort estimate, and human sign-off before writing code. Use when asked to modernize or AI-enable a legacy business system, expose business APIs to an AI workbench, or run the full audit-adapter-workbench transformation (把传统业务系统改造成 AI 业务系统、搭建 AI 对话工作台、评估业务接口开放与人工确认、生成中间适配层).
 description_zh: 由 uyo 打造的传统业务系统（ERP/CRM/OA/SaaS/管理后台）AI 化改造总控 Skill。串联只读接口盘点评估、L0-L3 权限与人工确认门禁、MCP Tool 标准化、非侵入式中间适配层与原生风格 AI 对话工作台（含 UI 预演确认与模型供应商配置）全流程。
 description_en: End-to-end orchestrator by uyo for transforming legacy business systems (ERP/CRM/OA/SaaS/Admin) into governed AI workbenches with mandatory audit sign-off, standardized MCP tools, non-invasive OBO/HITL adapters, and native-style UI with provider configuration.
+author: uyo
+examples_zh:
+  - "使用 uyo-legacy-to-ai 盘点我们当前项目的订单与库存接口，输出 L0-L3 权限分级与工作量评估表，等我确认后再生成适配层和原生风格 AI 工作台"
+  - "把这套传统 ERP 后台改造成带悬浮 AI 入口和模型供应商配置页的 AI 业务系统"
+  - "先扫描我们的 openapi.json，评估哪些写接口必须人工确认、哪些高危接口需要默认禁止"
+examples_en:
+  - "Use uyo-legacy-to-ai to audit our order APIs, estimate effort and HITL rules, and wait for sign-off before generating adapters and a native AI workbench"
+  - "Modernize this admin dashboard with an AI-first home dialog, floating page-reference launcher, and admin-only Model Provider settings"
 metadata:
   author: uyo
 ---
