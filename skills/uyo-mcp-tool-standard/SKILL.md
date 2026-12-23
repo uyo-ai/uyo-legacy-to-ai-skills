@@ -7,6 +7,7 @@ description: Standardization rules and manifest validator by uyo for exposing le
 description_zh: 业务系统 MCP Tool 标准化规范与合规校验 Skill。定义粗粒度业务工具聚合原则、命名与严格 JSON Schema、分页与输出截断预算、幂等键、可自恢复错误码及两阶段人工确认协议，内置零依赖 Manifest 自动校验脚本。
 description_en: Standardization rules and zero-dependency manifest validator for exposing legacy business APIs as coarse-grained, LLM-safe MCP tools with strict schemas, output budgets, idempotency, recoverable errors, and HITL governance metadata.
 author: uyo
+license: MIT
 examples_zh:
   - "把已签字的接口改造范围收敛为标准化 tool-manifest.json，并用脚本校验是否违反安全红线"
   - "检查我这份 MCP tool manifest 是否存在未加人工确认的写操作或身份伪造入参"

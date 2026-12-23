@@ -7,6 +7,7 @@ description: End-to-end orchestrator by uyo for modernizing a legacy business sy
 description_zh: 由 uyo 打造的传统业务系统（ERP/CRM/OA/SaaS/管理后台）AI 化改造总控 Skill。串联只读接口盘点评估、L0-L3 权限与人工确认门禁、MCP Tool 标准化、非侵入式中间适配层与原生风格 AI 对话工作台（含 UI 预演确认与模型供应商配置）全流程。
 description_en: End-to-end orchestrator by uyo for transforming legacy business systems (ERP/CRM/OA/SaaS/Admin) into governed AI workbenches with mandatory audit sign-off, standardized MCP tools, non-invasive OBO/HITL adapters, and native-style UI with provider configuration.
 author: uyo
+license: MIT
 examples_zh:
   - "使用 uyo-legacy-to-ai 盘点我们当前项目的订单与库存接口，输出 L0-L3 权限分级与工作量评估表，等我确认后再生成适配层和原生风格 AI 工作台"
   - "把这套传统 ERP 后台改造成带悬浮 AI 入口和模型供应商配置页的 AI 业务系统"

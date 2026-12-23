@@ -7,6 +7,7 @@ description: Read-only audit and governance planning skill by uyo for legacy bus
 description_zh: 传统业务系统只读盘点与治理评估 Skill。自动扫描存量 OpenAPI/Swagger 或后端路由，梳理业务功能清单、划分 L0-L3 风险与人工确认（HITL）分级、核对内部权限/数据范围/脱敏规范并估算工作量，强制人工签字确认后再进入开发。
 description_en: Read-only audit and governance planning skill for legacy business APIs. Scans OpenAPI specs or backend routes, classifies L0-L3 risk and HITL rules, surfaces RBAC/PII governance items, estimates effort, and enforces human sign-off before coding.
 author: uyo
+license: MIT
 examples_zh:
   - "扫描项目的 openapi.json，输出 AI 化改造清单、L0-L3 风险分级与人天评估报告"
   - "只读盘点订单和客户模块 Controller，列出所有需要 OBO 权限校验、脱敏和人工确认的接口"

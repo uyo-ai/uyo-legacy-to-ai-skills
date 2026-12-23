@@ -247,29 +247,67 @@ function extractAspNetRoutes(content, relFile) {
   return routes;
 }
 
+function findClosingBrace(content, openBraceIdx) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = openBraceIdx; i < content.length; i += 1) {
+    const ch = content[i];
+    const prev = i > 0 ? content[i - 1] : '';
+    if (ch === "'" && !inDouble && prev !== '\\') inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && prev !== '\\') inDouble = !inDouble;
+    if (inSingle || inDouble) continue;
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function extractPhpRoutes(content, relFile) {
   const routes = [];
 
+  // Collect scoped Laravel Route::prefix(...)->...->group(function () { ... }) blocks
+  const groupScopes = [];
+  const groupRe = /Route::prefix\s*\(\s*['"]([^'"]+)['"]\s*\)([\s\S]{0,240}?)->\s*group\s*\(\s*function\s*\([^)]*\)\s*\{/g;
+  let gm;
+  while ((gm = groupRe.exec(content))) {
+    const openBraceIdx = gm.index + gm[0].length - 1;
+    const closeBraceIdx = findClosingBrace(content, openBraceIdx);
+    if (closeBraceIdx > openBraceIdx) {
+      groupScopes.push({
+        prefix: gm[1],
+        hasAuthMiddleware: /middleware\s*\([^)]*auth/i.test(gm[2]),
+        start: openBraceIdx,
+        end: closeBraceIdx,
+      });
+    }
+  }
+
   // Laravel Route::get/post/put/patch/delete(...)
-  const prefixMatch = /Route::prefix\s*\(\s*['"]([^'"]+)['"]\s*\)/.exec(content);
-  const groupPrefix = prefixMatch ? prefixMatch[1] : '';
   const laravelRe = /Route::(get|post|put|patch|delete)\s*\(\s*['"]([^'"]+)['"]([^;\n]*)/gi;
   let m;
   while ((m = laravelRe.exec(content))) {
     const method = m[1].toLowerCase();
     const subPath = m[2];
     const rest = m[3] || '';
+    const enclosing = groupScopes
+      .filter((s) => m.index > s.start && m.index < s.end)
+      .sort((a, b) => a.start - b.start);
+    const fullPrefix = enclosing.map((s) => s.prefix).join('/');
     const authAnnotations = [];
     const mwMatches = rest.match(/(?:middleware|can)\s*\([^)]+\)/g) || [];
     for (const mw of mwMatches) authAnnotations.push(mw.trim());
-    if (authAnnotations.length === 0 && /middleware\s*\([^)]*auth/i.test(content.slice(Math.max(0, m.index - 220), m.index))) {
+    if (authAnnotations.length === 0 && enclosing.some((s) => s.hasAuthMiddleware)) {
       authAnnotations.push('group middleware(auth)');
     }
     const actionMatch = /['"]([a-zA-Z0-9_]+)['"]\s*\]/.exec(rest) || /@([a-zA-Z0-9_]+)/.exec(rest);
     routes.push({
       framework: 'laravel',
       method,
-      path: joinRoutePaths(groupPrefix, subPath),
+      path: joinRoutePaths(fullPrefix, subPath),
       operationId: actionMatch ? actionMatch[1] : null,
       authAnnotations,
       source: `${relFile}:${lineNumberAt(content, m.index)}`,

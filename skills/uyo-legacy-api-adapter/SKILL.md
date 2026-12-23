@@ -7,6 +7,7 @@ description: Generates a non-invasive intermediate Adapter/Facade layer (by uyo)
 description_zh: 非侵入式传统业务接口中间适配层 Skill。统一收口 OBO 当前登录用户身份透传、RBAC 与行级数据范围校验、敏感字段脱敏、响应截断、L2/L3 服务端单次 confirmationToken 与双人审批校验及全量审计日志，内置 TypeScript/Java/Python/Go/C#/PHP 六套参考模板。
 description_en: Generates a non-invasive 8-stage intermediate Adapter layer bridging legacy business APIs to MCP tools with OBO user auth, RBAC checks, PII redaction, server-side HITL & dual-approval tokens, and audit logging (TS/Java/Python/Go/C#/PHP templates).
 author: uyo
+license: MIT
 examples_zh:
   - "基于确认后的 tool-manifest.json 为 Spring Boot 订单服务生成非侵入式中间适配类和单元测试"
   - "用 TypeScript 生成带 OBO 鉴权、手机号脱敏和单次 confirmationToken 防重放校验的 MCP Adapter"

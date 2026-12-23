@@ -355,12 +355,16 @@ Route::prefix('/api/v1/contracts')->middleware('auth:sanctum')->group(function (
     Route::get('/{id}', [ContractController::class, 'show'])->middleware('can:contract:read');
     Route::delete('/{id}', [ContractController::class, 'destroy'])->middleware('can:contract:delete');
 });
+Route::prefix('/api/v1/vendors')->middleware('auth:sanctum')->group(function () {
+    Route::post('/{id}/approve', [VendorController::class, 'approve']);
+});
+Route::get('/api/v1/public/regions', [RegionController::class, 'index']);
 `,
     );
 
     const result = scanRoutesDirectory(tmp);
     assert.equal(result.summary.mode, 'static-heuristic');
-    assert.equal(result.summary.totalEndpoints, 10);
+    assert.equal(result.summary.totalEndpoints, 12);
 
     const byKey = new Map(result.endpoints.map((ep) => [`${ep.method} ${ep.path}`, ep]));
     assert.equal(byKey.get('GET /api/v1/orders/{id}').riskTier, 'L1');
@@ -374,6 +378,8 @@ Route::prefix('/api/v1/contracts')->middleware('auth:sanctum')->group(function (
     assert.equal(byKey.get('POST /api/v1/warehouses/{id}/dispatch').riskTier, 'L2');
     assert.equal(byKey.get('GET /api/v1/contracts/{id}').riskTier, 'L1');
     assert.equal(byKey.get('DELETE /api/v1/contracts/{id}').riskTier, 'L3');
+    assert.equal(byKey.get('POST /api/v1/vendors/{id}/approve').riskTier, 'L2');
+    assert.equal(byKey.get('GET /api/v1/public/regions').riskTier, 'L0');
 
     const md = formatStaticMarkdownReport(result);
     assert.match(md, /Best-Effort Heuristic/);
@@ -407,6 +413,8 @@ test('adapter templates and security eval baseline satisfy hardened governance c
   assert.match(csTpl, /ConsumeDualApprovalAsync/);
   assert.match(csTpl, /BuildSafeSummary/);
   assert.match(csTpl, /CanonicalArgsHash/);
+  assert.match(csTpl, /value is IDictionary dict/);
+  assert.doesNotMatch(csTpl, /\(T\)RedactPii/);
 
   const phpTpl = fs.readFileSync(path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/php-laravel-adapter.php'), 'utf8');
   assert.match(phpTpl, /consumeDualApproval/);

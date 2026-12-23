@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -45,10 +44,10 @@ public sealed record ToolError(
     ConfirmationRequest? ConfirmationRequest = null
 );
 
-public sealed record ToolResult<T>(bool Ok, T? Data = default, bool Truncated = false, ToolError? Error = null)
+public sealed record ToolResult(bool Ok, object? Data = null, bool Truncated = false, ToolError? Error = null)
 {
-    public static ToolResult<T> Success(T data, bool truncated = false) => new(true, data, truncated, null);
-    public static ToolResult<T> Failure(ToolError error) => new(false, default, false, error);
+    public static ToolResult Success(object? data, bool truncated = false) => new(true, data, truncated, null);
+    public static ToolResult Failure(ToolError error) => new(false, null, false, error);
 }
 
 public interface IConfirmationTokenStore
@@ -87,14 +86,14 @@ public interface IAuditLogger
     Task RecordAsync(IDictionary<string, object?> entry, CancellationToken ct = default);
 }
 
-public sealed record ToolSpec<T>(
+public sealed record ToolSpec(
     string ToolName,
     RiskTier RiskTier,
     IReadOnlyList<string> RequiredPermissions,
     string ConfirmationTitle,
     IReadOnlyList<string> SummaryFields,
     IReadOnlySet<string> PiiFields,
-    Func<IDictionary<string, object?>, CallerContext, CancellationToken, Task<T>> ExecuteLegacy
+    Func<IDictionary<string, object?>, CallerContext, CancellationToken, Task<object?>> ExecuteLegacy
 );
 
 public sealed class LegacyApiAdapter
@@ -114,8 +113,8 @@ public sealed class LegacyApiAdapter
         _auditLogger = auditLogger;
     }
 
-    public async Task<ToolResult<T>> InvokeAsync<T>(
-        ToolSpec<T> spec,
+    public async Task<ToolResult> InvokeAsync(
+        ToolSpec spec,
         IDictionary<string, object?>? rawArgs,
         CallerContext? caller,
         CancellationToken ct = default)
@@ -131,7 +130,7 @@ public sealed class LegacyApiAdapter
             if (caller is null || string.IsNullOrWhiteSpace(caller.UserId) || string.IsNullOrWhiteSpace(caller.OboToken))
             {
                 status = "denied";
-                return ToolResult<T>.Failure(new ToolError(
+                return ToolResult.Failure(new ToolError(
                     "PERMISSION_DENIED", "Authenticated OBO user context is required.", false));
             }
 
@@ -140,7 +139,7 @@ public sealed class LegacyApiAdapter
                 if (!caller.Permissions.Contains(perm))
                 {
                     status = "denied";
-                    return ToolResult<T>.Failure(new ToolError(
+                    return ToolResult.Failure(new ToolError(
                         "PERMISSION_DENIED", $"Missing required permission: {perm}", false));
                 }
             }
@@ -164,7 +163,7 @@ public sealed class LegacyApiAdapter
                         ? "Route this confirmationToken to an independent approver (approverId != requesterId) before retrying."
                         : "Render the confirmation card and retry with confirmationToken after approval.";
 
-                    return ToolResult<T>.Failure(new ToolError(
+                    return ToolResult.Failure(new ToolError(
                         "CONFIRMATION_REQUIRED",
                         msg,
                         false,
@@ -182,20 +181,20 @@ public sealed class LegacyApiAdapter
                     var msg = dualRequired
                         ? "Dual-approval token is invalid, expired, self-approved, or mismatched."
                         : "Confirmation token is invalid, expired, or does not match arguments.";
-                    return ToolResult<T>.Failure(new ToolError("PERMISSION_DENIED", msg, false));
+                    return ToolResult.Failure(new ToolError("PERMISSION_DENIED", msg, false));
                 }
             }
 
             var data = await spec.ExecuteLegacy(businessArgs, caller, ct);
-            var safeData = (T)RedactPii(data, spec.PiiFields)!;
+            var safeData = RedactPii(data, spec.PiiFields);
             status = "ok";
-            return ToolResult<T>.Success(safeData, false);
+            return ToolResult.Success(safeData, false);
         }
         catch (Exception)
         {
             status = "error";
             // Log full exception server-side with caller.TraceId; never leak raw SQL/stack traces to the LLM.
-            return ToolResult<T>.Failure(new ToolError(
+            return ToolResult.Failure(new ToolError(
                 "UPSTREAM_ERROR",
                 "Upstream business service failed. Check server audit logs using traceId.",
                 true));
@@ -261,27 +260,29 @@ public sealed class LegacyApiAdapter
     {
         if (value is null || piiFields.Count == 0) return value;
 
-        if (value is IDictionary<string, object?> dict)
+        if (value is IDictionary dict)
         {
             var copy = new Dictionary<string, object?>(dict.Count, StringComparer.Ordinal);
-            foreach (var kv in dict)
+            foreach (DictionaryEntry entry in dict)
             {
-                if (piiFields.Contains(kv.Key) && kv.Value is string s)
+                if (entry.Key is null) continue;
+                var key = entry.Key.ToString()!;
+                if (piiFields.Contains(key) && entry.Value is string s)
                 {
-                    copy[kv.Key] = MaskPii(s);
+                    copy[key] = MaskPii(s);
                 }
                 else
                 {
-                    copy[kv.Key] = RedactPii(kv.Value, piiFields);
+                    copy[key] = RedactPii(entry.Value, piiFields);
                 }
             }
             return copy;
         }
 
-        if (value is IList list)
+        if (value is IEnumerable enumerable and not string)
         {
-            var copy = new List<object?>(list.Count);
-            foreach (var item in list)
+            var copy = new List<object?>();
+            foreach (var item in enumerable)
             {
                 copy.Add(RedactPii(item, piiFields));
             }
@@ -294,7 +295,7 @@ public sealed class LegacyApiAdapter
     private static string MaskPii(string raw) =>
         raw.Length <= 4 ? "****" : $"{raw[..2]}****{raw[^2..]}";
 
-    /// <summary>Recursive deterministic canonical JSON + SHA-256 hashing.</summary>
+    /// <summary>Recursive deterministic canonical JSON + SHA-256 hashing across all IDictionary and IEnumerable types.</summary>
     public static string CanonicalArgsHash(IDictionary<string, object?> businessArgs)
     {
         var normalized = NormalizeForJson(businessArgs);
@@ -306,13 +307,13 @@ public sealed class LegacyApiAdapter
     private static object? NormalizeForJson(object? value)
     {
         if (value is null) return null;
-        if (value is IDictionary<string, object?> dict)
+        if (value is IDictionary dict)
         {
             var sorted = new SortedDictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var kv in dict)
+            foreach (DictionaryEntry entry in dict)
             {
-                if (kv.Key is null) continue;
-                sorted[kv.Key] = NormalizeForJson(kv.Value);
+                if (entry.Key is null) continue;
+                sorted[entry.Key.ToString()!] = NormalizeForJson(entry.Value);
             }
             return sorted;
         }
