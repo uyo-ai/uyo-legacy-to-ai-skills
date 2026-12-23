@@ -1,6 +1,11 @@
 ---
 name: uyo-legacy-ai-audit
+version: 1.0.0
+display_name: 存量业务接口盘点与权限风险评估（uyo）
+display_name_en: Legacy API Audit & Governance Gate (uyo)
 description: Read-only audit and governance planning skill by uyo for legacy business systems. Scans existing OpenAPI/Swagger specs or backend controllers/routes, groups endpoints into LLM-friendly business tools, classifies L0-L3 risk and Human-in-the-Loop (HITL) confirmation requirements, surfaces internal permission/data-scope/PII rules to verify, estimates effort, and enforces a mandatory human sign-off gate before any code changes. Use when auditing legacy APIs for AI enablement, assessing permissions and HITL rules, or estimating AI modernization workload (存量接口盘点、权限评估、人工确认分级、AI 改造功能清单与工作量评估).
+description_zh: 传统业务系统只读盘点与治理评估 Skill。自动扫描存量 OpenAPI/Swagger 或后端路由，梳理业务功能清单、划分 L0-L3 风险与人工确认（HITL）分级、核对内部权限/数据范围/脱敏规范并估算工作量，强制人工签字确认后再进入开发。
+description_en: Read-only audit and governance planning skill for legacy business APIs. Scans OpenAPI specs or backend routes, classifies L0-L3 risk and HITL rules, surfaces RBAC/PII governance items, estimates effort, and enforces human sign-off before coding.
 metadata:
   author: uyo
 ---

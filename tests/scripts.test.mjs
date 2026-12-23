@@ -126,7 +126,12 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     assert.ok(fmMatch, `${dir.name}/SKILL.md missing YAML frontmatter`);
     const fm = fmMatch[1];
     assert.match(fm, new RegExp(`^name:\\s*${dir.name}$`, 'm'), `${dir.name}/SKILL.md name must match folder`);
+    assert.match(fm, /^version:\s*\d+\.\d+\.\d+$/m, `${dir.name}/SKILL.md must declare semver version`);
+    assert.match(fm, /^display_name:\s*.+/m, `${dir.name}/SKILL.md must declare display_name`);
+    assert.match(fm, /^display_name_en:\s*.+/m, `${dir.name}/SKILL.md must declare display_name_en`);
     assert.match(fm, /^description:\s*.{20,}/m, `${dir.name}/SKILL.md must have a non-trivial description`);
+    assert.match(fm, /^description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_zh`);
+    assert.match(fm, /^description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_en`);
     assert.match(fm, /author:\s*uyo/m, `${dir.name}/SKILL.md must include author: uyo`);
   }
 });

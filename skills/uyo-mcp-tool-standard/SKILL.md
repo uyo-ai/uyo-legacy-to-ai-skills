@@ -1,6 +1,11 @@
 ---
 name: uyo-mcp-tool-standard
+version: 1.0.0
+display_name: 业务 MCP Tool 标准化与清单校验（uyo）
+display_name_en: Business MCP Tool Standard & Validator (uyo)
 description: Standardization rules and manifest validator by uyo for exposing legacy business APIs as clean, LLM-safe MCP tools. Enforces coarse-grained business tool design, strict naming and JSON Schema, pagination and output truncation budgets, idempotency keys, structured recoverable error responses, HITL flags, and audit metadata. Use when defining MCP tools from existing business APIs, authoring tool manifests, or reviewing tool schemas for production safety (MCP Tool 标准化规范、业务工具设计、入参出参 Schema、分页截断、错误码与 Manifest 合规校验).
+description_zh: 业务系统 MCP Tool 标准化规范与合规校验 Skill。定义粗粒度业务工具聚合原则、命名与严格 JSON Schema、分页与输出截断预算、幂等键、可自恢复错误码及两阶段人工确认协议，内置零依赖 Manifest 自动校验脚本。
+description_en: Standardization rules and zero-dependency manifest validator for exposing legacy business APIs as coarse-grained, LLM-safe MCP tools with strict schemas, output budgets, idempotency, recoverable errors, and HITL governance metadata.
 metadata:
   author: uyo
 ---

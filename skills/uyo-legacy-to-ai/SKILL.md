@@ -1,6 +1,11 @@
 ---
 name: uyo-legacy-to-ai
+version: 1.0.0
+display_name: 传统业务系统 AI 化改造总控（uyo）
+display_name_en: Legacy Business System to AI Workbench Orchestrator (uyo)
 description: End-to-end orchestrator by uyo for modernizing a legacy business system (ERP, CRM, OA, SaaS, Admin) into a governed AI chat workbench backed by standardized MCP tools and non-invasive API adapters. Enforces a mandatory read-only audit, risk/permission/HITL evaluation, effort estimate, and human sign-off before writing code. Use when asked to modernize or AI-enable a legacy business system, expose business APIs to an AI workbench, or run the full audit-adapter-workbench transformation (把传统业务系统改造成 AI 业务系统、搭建 AI 对话工作台、评估业务接口开放与人工确认、生成中间适配层).
+description_zh: 由 uyo 打造的传统业务系统（ERP/CRM/OA/SaaS/管理后台）AI 化改造总控 Skill。串联只读接口盘点评估、L0-L3 权限与人工确认门禁、MCP Tool 标准化、非侵入式中间适配层与原生风格 AI 对话工作台（含 UI 预演确认与模型供应商配置）全流程。
+description_en: End-to-end orchestrator by uyo for transforming legacy business systems (ERP/CRM/OA/SaaS/Admin) into governed AI workbenches with mandatory audit sign-off, standardized MCP tools, non-invasive OBO/HITL adapters, and native-style UI with provider configuration.
 metadata:
   author: uyo
 ---
