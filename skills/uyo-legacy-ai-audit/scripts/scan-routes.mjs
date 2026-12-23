@@ -1,0 +1,314 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency read-only static route scanner for legacy repositories without OpenAPI/Swagger.
+ * Best-effort heuristic extractor for Spring Boot (Java/Kotlin), Express/NestJS (JS/TS),
+ * FastAPI (Python), and Gin/Echo (Go). Outputs the exact same JSON/Markdown structure as scan-openapi.mjs.
+ *
+ * Usage:
+ *   node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <src-dir> [--format markdown|json]
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+import { classifyEndpoint, formatMarkdownReport } from './scan-openapi.mjs';
+
+const SKIP_DIRS = new Set([
+  '.git', 'node_modules', 'dist', 'build', 'target', 'out',
+  '.venv', 'venv', '__pycache__', '.pytest_cache', 'vendor',
+  'coverage', '.next', '.nuxt', 'tests', 'test', '__tests__', 'spec',
+]);
+const SOURCE_EXTS = new Set(['.java', '.kt', '.ts', '.js', '.mjs', '.cjs', '.py', '.go']);
+const MAX_FILE_BYTES = 512 * 1024;
+
+function joinRoutePaths(prefix, subPath) {
+  const cleanPrefix = (prefix || '').trim();
+  const cleanSub = (subPath || '').trim();
+  const combined = `${cleanPrefix}/${cleanSub}`
+    .replace(/\/+/g, '/')
+    .replace(/:([a-zA-Z0-9_]+)/g, '{$1}');
+  if (!combined || combined === '/') return '/';
+  const withLead = combined.startsWith('/') ? combined : `/${combined}`;
+  return withLead.length > 1 ? withLead.replace(/\/+$/, '') : withLead;
+}
+
+function lineNumberAt(content, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) {
+    if (content.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+function extractSpringRoutes(content, relFile) {
+  const routes = [];
+  const classPrefixMatch = /@RequestMapping\s*\(\s*(?:(?:value|path)\s*=\s*)?["']([^"']+)["']/.exec(content);
+  const classStartIdx = content.search(/\b(class|interface)\s+\w+/);
+  const classPrefix = classPrefixMatch && (classStartIdx < 0 || classPrefixMatch.index < classStartIdx)
+    ? classPrefixMatch[1]
+    : '';
+
+  const mappingRe = /@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?/g;
+  let m;
+  while ((m = mappingRe.exec(content))) {
+    if (classStartIdx >= 0 && m.index < classStartIdx) continue;
+    const kind = m[1].toLowerCase();
+    const args = m[2] || '';
+    let method = kind === 'request' ? 'get' : kind;
+    if (kind === 'request') {
+      const methMatch = /RequestMethod\.(GET|POST|PUT|PATCH|DELETE)/i.exec(args);
+      if (methMatch) method = methMatch[1].toLowerCase();
+    }
+    const pathMatch = /(?:(?:value|path)\s*=\s*)?["']([^"']*)["']/.exec(args);
+    const subPath = pathMatch ? pathMatch[1] : '';
+
+    const contextBefore = content.slice(Math.max(0, m.index - 260), m.index);
+    const contextAfter = content.slice(m.index, Math.min(content.length, m.index + 320));
+    const authMatches = [
+      ...(contextBefore + '\n' + contextAfter).matchAll(/@(?:PreAuthorize|Secured|RolesAllowed|SaCheckPermission)\s*\(([^)]+)\)/g),
+    ].map((hit) => hit[0].trim());
+
+    const methodSig = /\b(?:public|protected|private)?\s*(?:[\w<>, ?\[\]]+\s+)?([a-zA-Z_]\w*)\s*\(/.exec(
+      contextAfter.replace(/@\w+(?:\([^)]*\))?/g, ' '),
+    );
+    routes.push({
+      framework: 'spring',
+      method,
+      path: joinRoutePaths(classPrefix, subPath),
+      operationId: methodSig ? methodSig[1] : null,
+      authAnnotations: authMatches,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+  return routes;
+}
+
+function extractJsTsRoutes(content, relFile) {
+  const routes = [];
+
+  // NestJS decorators
+  const ctrlMatch = /@Controller\s*\(\s*['"`]([^'"`]*)['"`]\s*\)/.exec(content);
+  const ctrlPrefix = ctrlMatch ? ctrlMatch[1] : '';
+  const nestRe = /@(Get|Post|Put|Patch|Delete)\s*\(\s*(?:['"`]([^'"`]*)['"`])?\s*\)/g;
+  let m;
+  while ((m = nestRe.exec(content))) {
+    const method = m[1].toLowerCase();
+    const subPath = m[2] || '';
+    const windowText = content.slice(Math.max(0, m.index - 220), Math.min(content.length, m.index + 260));
+    const authMatches = [
+      ...windowText.matchAll(/@(?:UseGuards|Roles|Permissions|RequirePermissions)\s*\(([^)]+)\)/g),
+    ].map((hit) => hit[0].trim());
+    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 200);
+    const fnMatch = /(?:async\s+)?([a-zA-Z_]\w*)\s*\(/.exec(after.replace(/@\w+(?:\([^)]*\))?/g, ' '));
+    routes.push({
+      framework: 'nestjs',
+      method,
+      path: joinRoutePaths(ctrlPrefix, subPath),
+      operationId: fnMatch ? fnMatch[1] : null,
+      authAnnotations: authMatches,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+
+  // Express / Koa / Fastify router calls
+  const expressRe = /\b(?:app|router|fastify)\.(get|post|put|patch|delete)\s*\(\s*['"`]([^'"`]+)['"`]([^;\n]*)/g;
+  while ((m = expressRe.exec(content))) {
+    const method = m[1].toLowerCase();
+    const routePath = m[2];
+    const rest = m[3] || '';
+    const authMatches = [];
+    if (/(?:auth|requirePermission|checkPermission|rbac|guard|verifyToken)/i.test(rest)) {
+      authMatches.push(rest.trim().slice(0, 80));
+    }
+    routes.push({
+      framework: 'express',
+      method,
+      path: joinRoutePaths('', routePath),
+      operationId: null,
+      authAnnotations: authMatches,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+  return routes;
+}
+
+function extractFastApiRoutes(content, relFile) {
+  const routes = [];
+  const routerPrefixes = new Map();
+  const routerDefRe = /(\w+)\s*=\s*APIRouter\s*\([^)]*prefix\s*=\s*["']([^"']+)["']/g;
+  let rm;
+  while ((rm = routerDefRe.exec(content))) {
+    routerPrefixes.set(rm[1], rm[2]);
+  }
+
+  const decRe = /@(\w+)\.(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']([^)]*)\)/g;
+  let m;
+  while ((m = decRe.exec(content))) {
+    const varName = m[1];
+    const method = m[2].toLowerCase();
+    const subPath = m[3];
+    const decArgs = m[4] || '';
+    const prefix = routerPrefixes.get(varName) || '';
+    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 320);
+    const defMatch = /(?:async\s+)?def\s+([a-zA-Z_]\w*)\s*\(([^)]*)\)/.exec(after);
+    const sigBlob = `${decArgs} ${defMatch ? defMatch[2] : ''}`;
+    const authMatches = [
+      ...sigBlob.matchAll(/(?:Depends|Security)\s*\(([^)]+)\)/g),
+    ].map((hit) => hit[0].trim());
+
+    routes.push({
+      framework: 'fastapi',
+      method,
+      path: joinRoutePaths(prefix, subPath),
+      operationId: defMatch ? defMatch[1] : null,
+      authAnnotations: authMatches,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+  return routes;
+}
+
+function extractGoRoutes(content, relFile) {
+  const routes = [];
+  const groupPrefixes = new Map();
+  const groupRe = /(\w+)\s*:?=\s*\w+\.Group\s*\(\s*["'`]([^"'`]+)["'`]/g;
+  let gm;
+  while ((gm = groupRe.exec(content))) {
+    groupPrefixes.set(gm[1], gm[2]);
+  }
+
+  const ginRe = /\b(\w+)\.(GET|POST|PUT|PATCH|DELETE)\s*\(\s*["'`]([^"'`]+)["'`]([^)\n]*)\)/g;
+  let m;
+  while ((m = ginRe.exec(content))) {
+    const varName = m[1];
+    const method = m[2].toLowerCase();
+    const subPath = m[3];
+    const rest = m[4] || '';
+    const prefix = groupPrefixes.get(varName) || '';
+    const authMatches = [];
+    if (/(?:auth|perm|rbac|middleware|jwt|obo)/i.test(rest)) {
+      authMatches.push(rest.trim().slice(0, 80));
+    }
+    const handlerParts = rest.split(',').map((s) => s.trim()).filter(Boolean);
+    const lastHandler = handlerParts.length > 0 ? handlerParts[handlerParts.length - 1] : null;
+    routes.push({
+      framework: 'go-gin',
+      method,
+      path: joinRoutePaths(prefix, subPath),
+      operationId: lastHandler && /^[a-zA-Z0-9_.]+$/.test(lastHandler) ? lastHandler.split('.').pop() : null,
+      authAnnotations: authMatches,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+  return routes;
+}
+
+function walkSourceFiles(dir, rootDir, acc = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      walkSourceFiles(full, rootDir, acc);
+    } else if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!SOURCE_EXTS.has(ext)) continue;
+      const stat = fs.statSync(full);
+      if (stat.size > MAX_FILE_BYTES) continue;
+      acc.push({ full, rel: path.relative(rootDir, full).replace(/\\/g, '/'), ext });
+    }
+  }
+  return acc;
+}
+
+export function scanRoutesDirectory(targetDir) {
+  const root = path.resolve(targetDir);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    throw new Error(`Directory does not exist: ${root}`);
+  }
+
+  const files = walkSourceFiles(root, root);
+  const rawRoutes = [];
+
+  for (const { full, rel, ext } of files) {
+    const content = fs.readFileSync(full, 'utf8');
+    if (ext === '.java' || ext === '.kt') {
+      rawRoutes.push(...extractSpringRoutes(content, rel));
+    } else if (ext === '.ts' || ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+      rawRoutes.push(...extractJsTsRoutes(content, rel));
+    } else if (ext === '.py') {
+      rawRoutes.push(...extractFastApiRoutes(content, rel));
+    } else if (ext === '.go') {
+      rawRoutes.push(...extractGoRoutes(content, rel));
+    }
+  }
+
+  const endpoints = rawRoutes.map((route) => {
+    const op = {
+      operationId: route.operationId,
+      tags: [route.framework],
+      summary: `Static route (${route.source})`,
+      security: route.authAnnotations.length > 0 ? [{ detectedAnnotation: route.authAnnotations }] : [],
+    };
+    const classified = classifyEndpoint(route.method, route.path, op, {});
+    const extraReasons = [...classified.reasons];
+    if (route.authAnnotations.length > 0) {
+      extraReasons.push(`Detected auth/perm: ${route.authAnnotations[0]}`);
+    }
+    return {
+      ...classified,
+      framework: route.framework,
+      source: route.source,
+      authAnnotations: route.authAnnotations,
+      reasons: extraReasons,
+    };
+  });
+
+  const summary = {
+    title: path.basename(root),
+    version: 'static-heuristic-draft',
+    mode: 'static-heuristic',
+    filesScanned: files.length,
+    totalEndpoints: endpoints.length,
+    byTier: { L0: 0, L1: 0, L2: 0, L3: 0, EXCLUDE: 0 },
+  };
+  for (const ep of endpoints) {
+    summary.byTier[ep.riskTier] = (summary.byTier[ep.riskTier] ?? 0) + 1;
+  }
+
+  return { summary, endpoints };
+}
+
+export function formatStaticMarkdownReport(result) {
+  const base = formatMarkdownReport(result).replace(
+    '# Draft OpenAPI AI-Audit Inventory:',
+    '# Draft Static Route AI-Audit Inventory (Best-Effort Heuristic):',
+  );
+  return `${base}\n> Note: Generated by read-only static route heuristics (${result.summary.filesScanned} source files scanned). Dynamic routes, XML configs, and global auth filters require manual human verification.\n`;
+}
+
+function runCli() {
+  const args = process.argv.slice(2);
+  if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+    console.log('Usage: node scan-routes.mjs <backend-src-dir> [--format markdown|json]');
+    process.exit(args.length === 0 ? 1 : 0);
+  }
+  const targetDir = path.resolve(args[0]);
+  const formatIdx = args.indexOf('--format');
+  const format = formatIdx >= 0 ? args[formatIdx + 1] : 'markdown';
+  if (format !== 'markdown' && format !== 'json') {
+    console.error(`Unsupported --format "${format}". Expected "markdown" or "json".`);
+    process.exit(1);
+  }
+  const result = scanRoutesDirectory(targetDir);
+  if (format === 'json') {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    process.stdout.write(formatStaticMarkdownReport(result));
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runCli();
+}
