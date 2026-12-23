@@ -37,15 +37,17 @@ Before writing any Adapter code, obtain explicit answers for each item:
 2. **RBAC & Permission Code Mapping**
    - For each exposed tool, what is the exact permission code (e.g., `order:read`, `order:approve`)?
    - Does the legacy endpoint enforce RBAC internally, or must the Adapter check it explicitly before forwarding?
-3. **Row-Level Data Scope**
+3. **Row-Level Data Scope & Anti-IDOR Ownership (Horizontal Privilege Escalation)**
    - Is data scoped by `ownerId` (self), `departmentId`, `orgId`, or `tenantId`?
+   - **Anti-IDOR Rule**: Having a functional RBAC code (e.g., `order:read` or `order:approve`) is **NOT sufficient**. For any single-record lookup or mutation by ID (`orderNo`, `customerId`, `contractId`), the Adapter or legacy service MUST verify that the target record belongs to the verified OBO caller's `tenantId` / `departmentId` / `ownerId` scope—rejecting cross-tenant/cross-department access with `NOT_FOUND` or `PERMISSION_DENIED` (zero data leak).
    - Can an LLM-supplied argument (like `userId` or `tenantId`) override the caller's identity? (**Rule: NEVER trust caller identity fields from LLM arguments; always inject from verified auth context.**)
 4. **PII & Sensitive Field Redaction**
    - Which fields must be masked or stripped before returning tool output to the LLM (e.g., mobile numbers `138****1234`, national IDs, bank cards, emails, passwords, internal secrets)?
-5. **HITL Confirmation Rules**
-   - Which `L2` tools require confirmation on every call?
-   - What human-readable summary fields must appear on the confirmation card (target entity, key amount/status diff, impact description)?
-   - Confirmation token TTL (recommended `300s`), single-use enforcement, and binding to `(userId, toolName, canonicalArgsHash)`.
+5. **HITL Confirmation & Write Timeout No-Auto-Retry Rules**
+   - Which `L2` tools require confirmation on every call (`confirm_card` vs `editable_draft_card` / `diff_confirm_card` with `lockedArgsHash` + `editableFields` allowlist)?
+   - What human-readable summary fields must appear on the confirmation card (target entity, key amount/status diff, impact description, with PII redacted)?
+   - Confirmation token TTL (recommended `300s`), single-use enforcement, and binding to `(userId, toolName, canonicalArgsHash)` (or `lockedArgsHash` for `editable_draft_card`/`diff_confirm_card`).
+   - **Write-Timeout No-Auto-Retry Rule**: When an `L2`/`L3` mutation times out or fails upstream, the Adapter MUST return `retryable: false` and instruct the model/user to query current state or reconcile with the original `idempotencyKey`—never auto-retry writes silently.
 6. **Audit & Compliance**
    - Where must AI tool invocation logs be persisted (existing audit table, log sink, OpenTelemetry)?
    - Required fields: `traceId`, `conversationId`, `userId`, `tenantId`, `toolName`, `riskTier`, `confirmedBy`, `confirmationTokenId`, `redactedArgs`, `status`, `latencyMs`.

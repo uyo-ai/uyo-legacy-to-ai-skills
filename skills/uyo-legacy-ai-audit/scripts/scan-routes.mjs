@@ -42,13 +42,123 @@ function lineNumberAt(content, index) {
   return line;
 }
 
+/**
+ * Strip comments while preserving newlines (so line numbers stay accurate)
+ * and preserving string literals and PHP 8 attributes (#[...]).
+ */
+function stripCommentsPreserveLines(content, ext) {
+  const isPy = ext === '.py';
+  const isPhp = ext === '.php';
+  const out = [];
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+
+  while (i < content.length) {
+    const ch = content[i];
+    const next = i + 1 < content.length ? content[i + 1] : '';
+    const prev = i > 0 ? content[i - 1] : '';
+
+    if (inSingle) {
+      out.push(ch);
+      if (ch === "'" && prev !== '\\') inSingle = false;
+      i += 1;
+      continue;
+    }
+    if (inDouble) {
+      out.push(ch);
+      if (ch === '"' && prev !== '\\') inDouble = false;
+      i += 1;
+      continue;
+    }
+    if (inBacktick) {
+      out.push(ch);
+      if (ch === '`' && prev !== '\\') inBacktick = false;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+    if (ch === '`' && !isPy && !isPhp) {
+      inBacktick = true;
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    // Block comment /* ... */
+    if (!isPy && ch === '/' && next === '*') {
+      out.push(' ', ' ');
+      i += 2;
+      while (i < content.length && !(content[i] === '*' && content[i + 1] === '/')) {
+        out.push(content[i] === '\n' ? '\n' : ' ');
+        i += 1;
+      }
+      if (i < content.length) {
+        out.push(' ', ' ');
+        i += 2;
+      }
+      continue;
+    }
+
+    // Line comment // ...
+    if (!isPy && ch === '/' && next === '/') {
+      while (i < content.length && content[i] !== '\n') {
+        out.push(' ');
+        i += 1;
+      }
+      continue;
+    }
+
+    // Hash line comment # ... (skip PHP 8 attributes #[...])
+    if ((isPy || (isPhp && next !== '[')) && ch === '#') {
+      while (i < content.length && content[i] !== '\n') {
+        out.push(' ');
+        i += 1;
+      }
+      continue;
+    }
+
+    out.push(ch);
+    i += 1;
+  }
+  return out.join('');
+}
+
+function extractSpringPathsFromArgs(args) {
+  if (!args || !args.trim()) return [''];
+  // Match Java annotation array syntax: {"/a", "/b"} or value = {"/a", "/b"} (never path variables like "/{id}")
+  const arrayMatch = /(?:^|,)\s*(?:(?:value|path)\s*=\s*)?\{([^}]+)\}/.exec(args);
+  if (arrayMatch) {
+    const items = [...arrayMatch[1].matchAll(/["']([^"']*)["']/g)].map((h) => h[1]);
+    return items.length > 0 ? items : [''];
+  }
+  const singleMatch = /(?:(?:value|path)\s*=\s*)?["']([^"']*)["']/.exec(args);
+  return singleMatch ? [singleMatch[1]] : [''];
+}
+
 function extractSpringRoutes(content, relFile) {
+  // Only scan actual Spring web controllers; skip Feign clients, plain services, and utility classes.
+  if (!/@(?:RestController|Controller)\b/.test(content) || /@FeignClient\b/.test(content)) {
+    return [];
+  }
   const routes = [];
-  const classPrefixMatch = /@RequestMapping\s*\(\s*(?:(?:value|path)\s*=\s*)?["']([^"']+)["']/.exec(content);
   const classStartIdx = content.search(/\b(class|interface)\s+\w+/);
-  const classPrefix = classPrefixMatch && (classStartIdx < 0 || classPrefixMatch.index < classStartIdx)
-    ? classPrefixMatch[1]
-    : '';
+  const headerSlice = classStartIdx > 0 ? content.slice(0, classStartIdx) : content;
+  const classReqMatch = /@RequestMapping\s*\(([^)]*)\)/.exec(headerSlice);
+  const classPrefixes = classReqMatch ? extractSpringPathsFromArgs(classReqMatch[1]) : [''];
 
   const mappingRe = /@(Get|Post|Put|Patch|Delete|Request)Mapping\s*(?:\(([^)]*)\))?/g;
   let m;
@@ -61,8 +171,7 @@ function extractSpringRoutes(content, relFile) {
       const methMatch = /RequestMethod\.(GET|POST|PUT|PATCH|DELETE)/i.exec(args);
       if (methMatch) method = methMatch[1].toLowerCase();
     }
-    const pathMatch = /(?:(?:value|path)\s*=\s*)?["']([^"']*)["']/.exec(args);
-    const subPath = pathMatch ? pathMatch[1] : '';
+    const subPaths = extractSpringPathsFromArgs(args);
 
     const contextBefore = content.slice(Math.max(0, m.index - 260), m.index);
     const contextAfter = content.slice(m.index, Math.min(content.length, m.index + 320));
@@ -73,14 +182,18 @@ function extractSpringRoutes(content, relFile) {
     const methodSig = /\b(?:public|protected|private)?\s*(?:[\w<>, ?\[\]]+\s+)?([a-zA-Z_]\w*)\s*\(/.exec(
       contextAfter.replace(/@\w+(?:\([^)]*\))?/g, ' '),
     );
-    routes.push({
-      framework: 'spring',
-      method,
-      path: joinRoutePaths(classPrefix, subPath),
-      operationId: methodSig ? methodSig[1] : null,
-      authAnnotations: authMatches,
-      source: `${relFile}:${lineNumberAt(content, m.index)}`,
-    });
+    for (const prefix of classPrefixes) {
+      for (const subPath of subPaths) {
+        routes.push({
+          framework: 'spring',
+          method,
+          path: joinRoutePaths(prefix, subPath),
+          operationId: methodSig ? methodSig[1] : null,
+          authAnnotations: authMatches,
+          source: `${relFile}:${lineNumberAt(content, m.index)}`,
+        });
+      }
+    }
   }
   return routes;
 }
@@ -358,6 +471,15 @@ function walkSourceFiles(dir, rootDir, acc = []) {
   return acc;
 }
 
+const CENTRALIZED_AUTH_PATTERNS = [
+  { label: 'Spring OncePerRequestFilter / HandlerInterceptor / SecurityFilterChain', re: /\b(?:extends\s+OncePerRequestFilter|implements\s+HandlerInterceptor|SecurityFilterChain|WebSecurityConfigurerAdapter|SaInterceptor)\b/ },
+  { label: 'NestJS/Express global auth guard or middleware', re: /\b(?:APP_GUARD|implements\s+CanActivate)\b|\b(?:app|router)\.use\s*\([^)]*(?:auth|jwt|rbac|session)/i },
+  { label: 'FastAPI global auth middleware/dependency', re: /\b(?:BaseHTTPMiddleware|HTTPBearer|OAuth2PasswordBearer)\b/ },
+  { label: 'Go Gin/Echo global auth middleware', re: /\.Use\s*\([^)]*(?:Auth|JWT|RBAC|Perm|Obo)/i },
+  { label: 'ASP.NET Core global authorization pipeline', re: /\b(?:UseAuthorization|IAuthorizationFilter|IAsyncAuthorizationFilter)\b/ },
+  { label: 'Laravel/Symfony global auth middleware', re: /\b(?:Authenticate::class|IsGranted|auth:sanctum|auth:api)\b/ },
+];
+
 export function scanRoutesDirectory(targetDir) {
   const root = path.resolve(targetDir);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
@@ -366,9 +488,19 @@ export function scanRoutesDirectory(targetDir) {
 
   const files = walkSourceFiles(root, root);
   const rawRoutes = [];
+  const centralizedAuthFiles = [];
 
   for (const { full, rel, ext } of files) {
-    const content = fs.readFileSync(full, 'utf8');
+    const rawContent = fs.readFileSync(full, 'utf8');
+    const content = stripCommentsPreserveLines(rawContent, ext);
+
+    for (const pat of CENTRALIZED_AUTH_PATTERNS) {
+      if (pat.re.test(content)) {
+        centralizedAuthFiles.push({ file: rel, mechanism: pat.label });
+        break;
+      }
+    }
+
     if (ext === '.java' || ext === '.kt') {
       rawRoutes.push(...extractSpringRoutes(content, rel));
     } else if (ext === '.ts' || ext === '.js' || ext === '.mjs' || ext === '.cjs') {
@@ -384,6 +516,8 @@ export function scanRoutesDirectory(targetDir) {
     }
   }
 
+  const hasCentralizedAuth = centralizedAuthFiles.length > 0;
+
   const endpoints = rawRoutes.map((route) => {
     const op = {
       operationId: route.operationId,
@@ -392,9 +526,13 @@ export function scanRoutesDirectory(targetDir) {
       security: route.authAnnotations.length > 0 ? [{ detectedAnnotation: route.authAnnotations }] : [],
     };
     const classified = classifyEndpoint(route.method, route.path, op, {});
-    const extraReasons = [...classified.reasons];
+    const extraReasons = classified.reasons.filter(
+      (r) => !(hasCentralizedAuth && r.startsWith('No OpenAPI security scheme declared')),
+    );
     if (route.authAnnotations.length > 0) {
       extraReasons.push(`Detected auth/perm: ${route.authAnnotations[0]}`);
+    } else if (hasCentralizedAuth && classified.riskTier !== 'EXCLUDE' && classified.riskTier !== 'L0') {
+      extraReasons.push(`Centralized auth filter/interceptor detected (${centralizedAuthFiles[0].file}); verify METHOD + PATH against central permission table`);
     }
     return {
       ...classified,
@@ -411,6 +549,8 @@ export function scanRoutesDirectory(targetDir) {
     mode: 'static-heuristic',
     filesScanned: files.length,
     totalEndpoints: endpoints.length,
+    centralizedAuthDetected: hasCentralizedAuth,
+    centralizedAuthFiles,
     byTier: { L0: 0, L1: 0, L2: 0, L3: 0, EXCLUDE: 0 },
   };
   for (const ep of endpoints) {
@@ -425,7 +565,10 @@ export function formatStaticMarkdownReport(result) {
     '# Draft OpenAPI AI-Audit Inventory:',
     '# Draft Static Route AI-Audit Inventory (Best-Effort Heuristic):',
   );
-  return `${base}\n> Note: Generated by read-only static route heuristics (${result.summary.filesScanned} source files scanned). Dynamic routes, XML configs, and global auth filters require manual human verification.\n`;
+  const authNote = result.summary.centralizedAuthDetected
+    ? `\n> Centralized Auth Filter/Interceptor Detected: ${result.summary.centralizedAuthFiles.map((f) => `\`${f.file}\` (${f.mechanism})`).join(', ')}. Routes without per-method annotations may still be protected centrally—verify METHOD + PATH against your permission table.\n`
+    : '';
+  return `${base}${authNote}\n> Note: Generated by read-only static route heuristics (${result.summary.filesScanned} source files scanned; comments stripped). Dynamic routes and XML configs require manual human verification.\n`;
 }
 
 function runCli() {
