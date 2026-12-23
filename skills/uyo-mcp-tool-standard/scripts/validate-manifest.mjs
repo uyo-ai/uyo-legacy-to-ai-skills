@@ -164,9 +164,30 @@ export function validateToolManifest(manifest) {
         errors.push(`${prefix}: inputSchema must set additionalProperties: false`);
       }
       const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
-      for (const propName of Object.keys(props)) {
+      for (const [propName, propDef] of Object.entries(props)) {
         if (FORBIDDEN_CALLER_PROPS.has(propName)) {
           errors.push(`${prefix}: inputSchema must NOT accept caller identity/token field "${propName}" from LLM`);
+        }
+        if (propDef && typeof propDef === 'object' && propName !== 'confirmationToken' && propName !== 'idempotencyKey') {
+          const desc = typeof propDef.description === 'string' ? propDef.description.trim() : '';
+          if (desc.length < 4) {
+            warnings.push(`${prefix}: inputSchema property "${propName}" is missing a clear "description" (reduces LLM argument accuracy)`);
+          }
+          if (/(?:date|time|start_?at|end_?at|from_?date|to_?date|created_?at|updated_?at)/i.test(propName)) {
+            const hasFormatHint =
+              typeof propDef.format === 'string' ||
+              Array.isArray(propDef.examples) ||
+              typeof propDef.example === 'string' ||
+              /YYYY|ISO|RFC|202\d/i.test(desc);
+            if (!hasFormatHint) {
+              warnings.push(`${prefix}: date/time property "${propName}" should specify "format" (e.g. "date" or "date-time") or an example format`);
+            }
+          }
+          if (/(?:^|_)(?:status|state|type|priority)(?:$|_)/i.test(propName) && propDef.type === 'string') {
+            if (!Array.isArray(propDef.enum) || propDef.enum.length === 0) {
+              warnings.push(`${prefix}: status/type property "${propName}" should declare an explicit "enum" list`);
+            }
+          }
         }
       }
       if (['L2', 'L3'].includes(tool.riskTier) && !('confirmationToken' in props)) {

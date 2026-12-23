@@ -57,19 +57,23 @@
         "properties": {
           "status": {
             "type": "string",
+            "description": "Filter orders by business workflow status.",
             "enum": ["draft", "pending_approval", "approved", "shipped", "closed"]
           },
           "keyword": {
             "type": "string",
+            "description": "Optional order number or customer name search keyword.",
             "maxLength": 64
           },
           "page": {
             "type": "integer",
+            "description": "1-based page number.",
             "minimum": 1,
             "default": 1
           },
           "pageSize": {
             "type": "integer",
+            "description": "Items per page (maximum 50).",
             "minimum": 1,
             "maximum": 50,
             "default": 20
@@ -105,19 +109,23 @@
         "properties": {
           "orderNo": {
             "type": "string",
+            "description": "Target sales order number (e.g. ORD-20260410-0088).",
             "minLength": 3,
             "maxLength": 40
           },
           "comment": {
             "type": "string",
+            "description": "Approval note recorded in the order workflow audit log.",
             "maxLength": 200
           },
           "idempotencyKey": {
             "type": "string",
+            "description": "Unique client idempotency key preventing duplicate approvals.",
             "maxLength": 64
           },
           "confirmationToken": {
             "type": "string",
+            "description": "Server-issued single-use HITL confirmation token.",
             "maxLength": 128
           }
         }

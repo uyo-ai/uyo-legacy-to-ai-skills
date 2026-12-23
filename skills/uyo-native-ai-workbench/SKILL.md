@@ -82,9 +82,12 @@ Wire the workbench to the backend streaming protocol (SSE / AG-UI / MCP bridge),
    - On **Cancel**: notifies the conversation that the user declined the action without mutating state.
 4. **Async Long-Running Task Card**: for slow batch/report jobs, displays queued/running progress, allows cooperative cancellation, and provides an OBO-authenticated Download/View Result button upon completion.
 
-### Step 6: Security & UX Verification
+### Step 6: Session Lifecycle, Kill Switch & Security Verification
 
-Verify before finishing:
+Follow `references/session-lifecycle-and-killswitch.md` and verify before finishing:
+- Conversation persistence stores only PII-redacted tool results (never raw unredacted payloads, `oboToken`, or active `confirmationToken` secrets) and enforces per-user/tenant ownership.
+- Multi-turn context compaction collapses old `tool_result` JSON bodies while preserving referenced business entity IDs.
+- An admin-only server-side **Kill Switch** can toggle `read_only_safe` (instantly blocking all `L2`/`L3` writes) or `disabled` (falling back to Zero-LLM direct `L1` exact-ID lookup).
 - Workbench requests automatically carry the host app's existing user auth (cookie / `Authorization` header / interceptor).
 - Provider API keys are never exposed in plaintext in API responses, browser state, or logs, and provider management endpoints enforce admin RBAC.
 - Switching light/dark mode updates both the AI workbench and the Model Provider Configuration page cleanly with zero hardcoded light-only or dark-only hex colors.
