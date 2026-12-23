@@ -1,21 +1,25 @@
 ---
 name: uyo-native-ai-workbench
-version: 1.0.0
-display_name: 原生风格 AI 工作台与模型供应商配置（uyo）
-display_name_en: Native-Style AI Workbench & Provider Settings (uyo)
-description: Designs and implements a native-style AI chat workbench (AI-first centerpiece dialog with model selector, web search toggle, and thinking-level controls; homepage console fusion; global Cmd+K trigger; contextual side drawer) plus an admin-only Model Provider Configuration page—strictly inheriting the host business system's UI design tokens and component library. Includes tool execution status cards, structured business result cards, and L2/L3 Human-in-the-Loop (HITL) confirmation dialogs wired to MCP / AG-UI protocols. Authored by uyo. Use when building a native-style AI chat workbench or model provider settings page inside an existing admin/SaaS/ERP/CRM frontend (符合当前系统 UI 风格的 AI 对话工作台、模型切换、联网开关、思考等级、模型供应商配置页面、工具调用状态卡片、人工确认弹窗).
-description_zh: 贴合当前业务系统 UI 风格的 AI 对话工作台与模型供应商配置 Skill。先提取宿主 Design Tokens 并生成首页（H1-H3）与业务页（B1 悬浮入口引用当前页/B2 分屏抽屉）风格示例图供确认，再生成支持选模型、思考等级、联网 DLP 开关与 L2/L3 人工确认卡片的原生前端及管理员模型供应商配置页。
-description_en: Designs and builds a native-style AI chat workbench inheriting host UI design tokens—enforcing a UI Style Preview Gate for Homepage and Business Module presets (floating page-ref launcher & split drawer), runtime composer controls, HITL cards, and an admin-only Model Provider Configuration page.
-author: uyo
+description: >-
+  提取现有前端 Design Tokens，先出风格预览图确认，再生成贴合原系统 UI 的 AI 工作台、确认卡与模型供应商配置页。
+  Extract host UI tokens, preview styles first, and build a native-style AI workbench & provider settings.
+when_to_use: >-
+  默认由总控 uyo-legacy-to-ai 在 Phase 4 编排调用；当用户明确要求提取现有前端样式构建原生 AI 对话页、
+  业务页悬浮 AI 入口、HITL/Diff/异步任务卡片或管理员模型供应商配置页时独立触发。
 license: MIT
-examples_zh:
-  - "先提取当前 Ant Design 项目的主题 Token，生成首页 AI 对话页和业务页悬浮入口的风格示例图让我确认"
-  - "按照确认后的风格实现原生 AI 对话工作台（支持切模型、思考等级、联网 DLP 开关）和管理员模型供应商配置页"
-examples_en:
-  - "Extract our host design tokens and generate Homepage and Business Module UI preview mockups before coding"
-  - "Build a native-style AI workbench with model/thinking/web-search controls, floating page-reference launcher, and Model Provider settings"
 metadata:
   author: uyo
+  version: 1.1.0
+  display_name: 原生风格 AI 工作台与模型供应商配置（uyo）
+  display_name_en: Native-Style AI Workbench & Provider Settings (uyo)
+  description_zh: 贴合当前业务系统 UI 风格的 AI 对话工作台与模型供应商配置 Skill。先提取宿主 Design Tokens 并生成首页（H1-H3）与业务页（B1 悬浮入口引用当前页/B2 分屏抽屉）风格示例图供确认，再生成支持选模型、思考等级、联网 DLP 开关与 L2/L3 人工确认卡片的原生前端及管理员模型供应商配置页。
+  description_en: Designs and builds a native-style AI chat workbench inheriting host UI design tokens—enforcing a UI Style Preview Gate for Homepage and Business Module presets (floating page-ref launcher & split drawer), runtime composer controls, HITL cards, and an admin-only Model Provider Configuration page.
+  examples_zh:
+    - "先提取当前 Ant Design 项目的主题 Token，生成首页 AI 对话页和业务页悬浮入口的风格示例图让我确认"
+    - "按照确认后的风格实现原生 AI 对话工作台（支持切模型、思考等级、联网 DLP 开关）和管理员模型供应商配置页"
+  examples_en:
+    - "Extract our host design tokens and generate Homepage and Business Module UI preview mockups before coding"
+    - "Build a native-style AI workbench with model/thinking/web-search controls, floating page-reference launcher, and Model Provider settings"
 ---
 
 # Native-Style AI Chat Workbench (`uyo-native-ai-workbench`)
@@ -24,7 +28,7 @@ Build an embedded AI chat workbench that looks, feels, and behaves like a first-
 
 ## Core Design Rule
 
-**Inherit first, invent last.** Before writing a single JSX/Vue/Svelte component, audit and extract the host application's design system using `references/ui-extraction-checklist.md`.
+**Inherit first, invent last.** Before writing a single JSX/Vue/Svelte component, audit and extract the host application's design system using `references/ui-extraction-checklist.md` (relative to this `SKILL.md`).
 
 ## Step-by-Step Procedure
 
@@ -41,7 +45,7 @@ Inspect the host frontend repository and document a brief **UI Inheritance Map**
 Before implementing production frontend code, generate **visual/interactive preview mockups** (e.g., standalone HTML previews using the extracted host CSS variables/tokens) so the user can visually confirm the design language and choose their preferred preset for **both surfaces** (in brownfield repos where an AI homepage already exists, preview only the incremental surfaces such as `B1`/`B2` business-page floating launchers and new HITL/diff/async cards):
 
 1. **Homepage / Console Preset (首页风格确认)** — present 2–3 host-styled options for the user to pick:
-   - **Preset H1 (AI-First Global Centerpiece)**: Main AI chat dialog presented directly on the homepage (with Model Selector, Thinking Level, Web Search toggle, MCP tools) + compact live business snapshot strip.
+   - **Preset H1 (AI-First Global Centerpiece)**: Main AI chat dialog presented directly on the homepage (with Model Selector, Thinking Level, Web Search toggle, business capabilities) + compact live business snapshot strip.
    - **Preset H2 (Hybrid Dashboard Fusion)**: Traditional KPIs, pending tasks & charts preserved, with an inline AI command bar at the top.
    - **Preset H3 (Minimal Legacy Home + Global Floating Trigger)**: Keep the original homepage untouched; add only a global header `Cmd/Ctrl+K` or floating AI entry.
 2. **Business Module Page Preset (对应业务模块页风格确认)** — present 2–3 host-styled options for the user to pick:
@@ -91,6 +95,5 @@ Follow `references/session-lifecycle-and-killswitch.md` and verify before finish
 - Workbench requests automatically carry the host app's existing user auth (cookie / `Authorization` header / interceptor).
 - Provider API keys are never exposed in plaintext in API responses, browser state, or logs, and provider management endpoints enforce admin RBAC.
 - Switching light/dark mode updates both the AI workbench and the Model Provider Configuration page cleanly with zero hardcoded light-only or dark-only hex colors.
-- Changing model / thinking level / web search toggles respects server-side policy and model capability metadata.
 - Declining or letting an `L2` confirmation card expire performs zero backend mutations.
 - Build, lint, typecheck, and component tests pass.
