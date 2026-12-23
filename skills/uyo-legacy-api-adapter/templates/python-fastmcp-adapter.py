@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Literal, Protocol, Sequence
 
 RiskTier = Literal["L0", "L1", "L2", "L3"]
+CONTROL_ARG_KEYS = frozenset({"confirmationToken", "approvalRequestId"})
 
 
 @dataclass(frozen=True)
@@ -24,21 +25,36 @@ class CallerContext:
 
 class ConfirmationStore(Protocol):
     async def issue(
-        self, *, user_id: str, tool_name: str, args_hash: str, ttl_seconds: int
+        self,
+        *,
+        user_id: str,
+        tool_name: str,
+        args_hash: str,
+        ttl_seconds: int,
+        dual_approval_required: bool = False,
     ) -> tuple[str, str]: ...
 
     async def consume(
         self, *, token: str, user_id: str, tool_name: str, args_hash: str
     ) -> bool: ...
 
+    async def consume_dual_approval(
+        self, *, token: str, requester_id: str, tool_name: str, args_hash: str
+    ) -> bool:
+        """Verify server-side approval record where approver_id != requester_id."""
+        ...
+
 
 class AuditLogger(Protocol):
     async def record(self, entry: dict[str, Any]) -> None: ...
 
 
-def canonical_args_hash(raw_args: dict[str, Any]) -> str:
-    payload = {k: v for k, v in raw_args.items() if k != "confirmationToken"}
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+def strip_control_args(raw_args: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in raw_args.items() if k not in CONTROL_ARG_KEYS}
+
+
+def canonical_args_hash(business_args: dict[str, Any]) -> str:
+    encoded = json.dumps(business_args, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -58,6 +74,21 @@ def redact_pii(value: Any, pii_fields: frozenset[str]) -> Any:
     return value
 
 
+def build_safe_summary(
+    business_args: dict[str, Any],
+    summary_fields: Sequence[str],
+    pii_fields: frozenset[str],
+    build_summary: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if build_summary is not None:
+        raw_summary = build_summary(business_args)
+    elif summary_fields:
+        raw_summary = {k: business_args[k] for k in summary_fields if k in business_args}
+    else:
+        raw_summary = dict(business_args)
+    return redact_pii(raw_summary, pii_fields)
+
+
 class LegacyApiAdapter:
     def __init__(self, confirmation_store: ConfirmationStore, audit_logger: AuditLogger) -> None:
         self._confirmation_store = confirmation_store
@@ -73,11 +104,14 @@ class LegacyApiAdapter:
         caller: CallerContext | None,
         execute_legacy: Callable[[dict[str, Any], CallerContext], Awaitable[Any]],
         pii_fields: Sequence[str] = (),
+        summary_fields: Sequence[str] = (),
         confirmation_title: str | None = None,
         build_summary: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         started = time.monotonic()
-        args_hash = canonical_args_hash(raw_args)
+        business_args = strip_control_args(raw_args)
+        args_hash = canonical_args_hash(business_args)
+        pii_set = frozenset(pii_fields)
         status = "error"
 
         try:
@@ -105,6 +139,7 @@ class LegacyApiAdapter:
                 }
 
             if risk_tier in ("L2", "L3"):
+                dual_required = risk_tier == "L3"
                 token = raw_args.get("confirmationToken")
                 if not isinstance(token, str) or not token.strip():
                     issued_token, expires_at = await self._confirmation_store.issue(
@@ -112,47 +147,66 @@ class LegacyApiAdapter:
                         tool_name=tool_name,
                         args_hash=args_hash,
                         ttl_seconds=300,
+                        dual_approval_required=dual_required,
                     )
                     status = "confirmation_required"
-                    summary = build_summary(raw_args) if build_summary else {
-                        k: v for k, v in raw_args.items() if k != "confirmationToken"
-                    }
+                    summary = build_safe_summary(business_args, summary_fields, pii_set, build_summary)
                     return {
                         "ok": False,
                         "error": {
                             "code": "CONFIRMATION_REQUIRED",
-                            "message": "Explicit human confirmation is required before executing this action.",
+                            "message": (
+                                "Dual approval by a different authorized reviewer is required for this high-risk action."
+                                if dual_required
+                                else "Explicit human confirmation is required before executing this action."
+                            ),
                             "retryable": False,
-                            "suggestedAction": "Display the confirmation card and retry with confirmationToken after approval.",
+                            "suggestedAction": (
+                                "Obtain independent second-party approval (approver_id != requester_id) before retrying."
+                                if dual_required
+                                else "Display the confirmation card and retry with confirmationToken after approval."
+                            ),
                             "confirmationRequest": {
                                 "confirmationToken": issued_token,
                                 "expiresAt": expires_at,
                                 "title": confirmation_title or f"Confirm {tool_name}",
                                 "summary": summary,
+                                "dualApprovalRequired": dual_required,
                             },
                         },
                     }
 
-                ok = await self._confirmation_store.consume(
-                    token=token,
-                    user_id=caller.user_id,
-                    tool_name=tool_name,
-                    args_hash=args_hash,
-                )
+                if dual_required:
+                    ok = await self._confirmation_store.consume_dual_approval(
+                        token=token,
+                        requester_id=caller.user_id,
+                        tool_name=tool_name,
+                        args_hash=args_hash,
+                    )
+                else:
+                    ok = await self._confirmation_store.consume(
+                        token=token,
+                        user_id=caller.user_id,
+                        tool_name=tool_name,
+                        args_hash=args_hash,
+                    )
                 if not ok:
                     status = "denied"
                     return {
                         "ok": False,
                         "error": {
                             "code": "PERMISSION_DENIED",
-                            "message": "Confirmation token is invalid, expired, or does not match arguments.",
+                            "message": (
+                                "Dual-approval token is invalid, expired, self-approved, or does not match arguments."
+                                if dual_required
+                                else "Confirmation token is invalid, expired, or does not match arguments."
+                            ),
                             "retryable": False,
                         },
                     }
 
-            business_args = {k: v for k, v in raw_args.items() if k != "confirmationToken"}
             data = await execute_legacy(business_args, caller)
-            safe_data = redact_pii(data, frozenset(pii_fields))
+            safe_data = redact_pii(data, pii_set)
             status = "ok"
             return {"ok": True, "data": safe_data}
         except Exception:

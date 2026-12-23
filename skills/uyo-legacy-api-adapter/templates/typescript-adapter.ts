@@ -32,6 +32,7 @@ export interface ToolResult<T = unknown> {
       expiresAt: string;
       title: string;
       summary: Record<string, unknown>;
+      dualApprovalRequired?: boolean;
     };
   };
 }
@@ -42,10 +43,22 @@ export interface ConfirmationStore {
     toolName: string;
     argsHash: string;
     ttlSeconds: number;
+    dualApprovalRequired?: boolean;
   }): Promise<{ token: string; expiresAt: string }>;
   consume(input: {
     token: string;
     userId: string;
+    toolName: string;
+    argsHash: string;
+  }): Promise<boolean>;
+  /**
+   * L3 dual-approval atomic consume.
+   * Server-side store MUST verify an independent approver record where
+   * approverId !== requesterId (never trust LLM-provided approverId).
+   */
+  consumeDualApproval?(input: {
+    token: string;
+    requesterId: string;
     toolName: string;
     argsHash: string;
   }): Promise<boolean>;
@@ -71,6 +84,7 @@ export interface AdapterToolConfig<TArgs extends Record<string, unknown>, TResul
   requiredPermissions: readonly string[];
   maxBytes?: number;
   piiFields?: readonly string[];
+  summaryFields?: readonly string[];
   confirmationTitle?: string;
   buildConfirmationSummary?: (args: TArgs) => Record<string, unknown>;
   executeLegacy: (args: TArgs, caller: CallerContext) => Promise<TResult>;
@@ -81,7 +95,10 @@ function canonicalize(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      out[key] = canonicalize((value as Record<string, unknown>)[key]);
+      const v = (value as Record<string, unknown>)[key];
+      if (v !== undefined) {
+        out[key] = canonicalize(v);
+      }
     }
     return out;
   }
@@ -89,10 +106,10 @@ function canonicalize(value: unknown): unknown {
 }
 
 function stripControlArgs<TArgs extends Record<string, unknown>>(
-  rawArgs: TArgs & { confirmationToken?: string },
-): Omit<TArgs, 'confirmationToken'> {
-  const { confirmationToken: _ignored, ...businessArgs } = rawArgs;
-  return businessArgs as Omit<TArgs, 'confirmationToken'>;
+  rawArgs: TArgs & { confirmationToken?: string; approvalRequestId?: string },
+): Omit<TArgs, 'confirmationToken' | 'approvalRequestId'> {
+  const { confirmationToken: _ignoredToken, approvalRequestId: _ignoredReq, ...businessArgs } = rawArgs;
+  return businessArgs as Omit<TArgs, 'confirmationToken' | 'approvalRequestId'>;
 }
 
 function canonicalHash(businessArgs: Record<string, unknown>): string {
@@ -142,6 +159,27 @@ function redactPii<T>(value: T, piiFields: ReadonlySet<string>): T {
   return copy as T;
 }
 
+function buildSafeSummary<TArgs extends Record<string, unknown>>(
+  businessArgs: Record<string, unknown>,
+  config: AdapterToolConfig<TArgs, unknown>,
+  piiSet: ReadonlySet<string>,
+): Record<string, unknown> {
+  let rawSummary: Record<string, unknown>;
+  if (config.buildConfirmationSummary) {
+    rawSummary = config.buildConfirmationSummary(businessArgs as TArgs);
+  } else if (config.summaryFields && config.summaryFields.length > 0) {
+    rawSummary = {};
+    for (const field of config.summaryFields) {
+      if (field in businessArgs) {
+        rawSummary[field] = businessArgs[field];
+      }
+    }
+  } else {
+    rawSummary = businessArgs;
+  }
+  return redactPii(rawSummary, piiSet);
+}
+
 export class LegacyApiAdapter {
   constructor(
     private readonly confirmationStore: ConfirmationStore,
@@ -150,12 +188,13 @@ export class LegacyApiAdapter {
 
   async invoke<TArgs extends Record<string, unknown>, TResult>(
     config: AdapterToolConfig<TArgs, TResult>,
-    rawArgs: TArgs & { confirmationToken?: string },
+    rawArgs: TArgs & { confirmationToken?: string; approvalRequestId?: string },
     caller: CallerContext | null,
   ): Promise<ToolResult<TResult>> {
     const startedAt = Date.now();
     const businessArgs = stripControlArgs(rawArgs);
     const argsHash = canonicalHash(businessArgs);
+    const piiSet = new Set(config.piiFields ?? []);
     let status: 'ok' | 'confirmation_required' | 'denied' | 'error' = 'error';
 
     try {
@@ -185,6 +224,7 @@ export class LegacyApiAdapter {
       }
 
       if (config.riskTier === 'L2' || config.riskTier === 'L3') {
+        const dualRequired = config.riskTier === 'L3';
         const token = rawArgs.confirmationToken;
         if (!token) {
           const issued = await this.confirmationStore.issue({
@@ -192,49 +232,67 @@ export class LegacyApiAdapter {
             toolName: config.toolName,
             argsHash,
             ttlSeconds: 300,
+            dualApprovalRequired: dualRequired,
           });
           status = 'confirmation_required';
           return {
             ok: false,
             error: {
               code: 'CONFIRMATION_REQUIRED',
-              message: 'This operation modifies business data and requires explicit user confirmation.',
+              message: dualRequired
+                ? 'This high-risk operation requires dual approval by a second authorized reviewer.'
+                : 'This operation modifies business data and requires explicit user confirmation.',
               retryable: false,
-              suggestedAction: 'Render the confirmation card and re-invoke with confirmationToken after user approval.',
+              suggestedAction: dualRequired
+                ? 'Submit this request for independent second-party approval (approverId !== requesterId) before retrying.'
+                : 'Render the confirmation card and re-invoke with confirmationToken after user approval.',
               confirmationRequest: {
                 confirmationToken: issued.token,
                 expiresAt: issued.expiresAt,
                 title: config.confirmationTitle ?? `Confirm ${config.toolName}`,
-                summary: config.buildConfirmationSummary
-                  ? config.buildConfirmationSummary(businessArgs as TArgs)
-                  : businessArgs,
+                summary: buildSafeSummary(businessArgs, config as AdapterToolConfig<TArgs, unknown>, piiSet),
+                dualApprovalRequired: dualRequired,
               },
             },
           };
         }
 
-        const consumed = await this.confirmationStore.consume({
-          token,
-          userId: caller.userId,
-          toolName: config.toolName,
-          argsHash,
-        });
+        const consumed = dualRequired
+          ? this.confirmationStore.consumeDualApproval
+            ? await this.confirmationStore.consumeDualApproval({
+                token,
+                requesterId: caller.userId,
+                toolName: config.toolName,
+                argsHash,
+              })
+            : false
+          : await this.confirmationStore.consume({
+              token,
+              userId: caller.userId,
+              toolName: config.toolName,
+              argsHash,
+            });
+
         if (!consumed) {
           status = 'denied';
           return {
             ok: false,
             error: {
               code: 'PERMISSION_DENIED',
-              message: 'Confirmation token is invalid, expired, or does not match the requested parameters.',
+              message: dualRequired
+                ? 'Dual-approval token is invalid, expired, not approved by a different reviewer, or does not match arguments.'
+                : 'Confirmation token is invalid, expired, or does not match the requested parameters.',
               retryable: false,
-              suggestedAction: 'Request a fresh confirmation from the user.',
+              suggestedAction: dualRequired
+                ? 'Obtain a valid independent second-party approval and retry.'
+                : 'Request a fresh confirmation from the user.',
             },
           };
         }
       }
 
       const legacyResult = await config.executeLegacy(businessArgs as TArgs, caller);
-      const safeData = redactPii(legacyResult, new Set(config.piiFields ?? []));
+      const safeData = redactPii(legacyResult, piiSet);
       const maxBytes = config.maxBytes ?? 16384;
       const budgeted = applyOutputBudget(safeData, maxBytes);
 

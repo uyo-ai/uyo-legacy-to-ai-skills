@@ -38,15 +38,17 @@ Every Adapter method MUST execute these 8 stages in strict order:
 2. **Enforce RBAC & Data Scope** — Verify `requiredPermissions` against verified user context.
 3. **Validate & Normalize Input** — Enforce strict schema bounds (`pageSize <= 50`, string lengths, enums).
 4. **Enforce Server-Side HITL Confirmation (`L2` / `L3` only)** —
-   - Compute `argsHash = sha256(canonicalJson(businessArgs))`.
-   - If `confirmationToken` is absent: issue a single-use token bound to `(userId, toolName, argsHash)` with `TTL = 300s` and return `{ ok: false, error: { code: "CONFIRMATION_REQUIRED", confirmationRequest: ... } }` **without** calling the legacy API.
-   - If `confirmationToken` is present: atomically verify & consume token (must match `userId`, `toolName`, `argsHash`, unexpired, unused). Reject mismatches with `PERMISSION_DENIED`.
-5. **Invoke Legacy Service / Endpoint** — Forward the user's OBO credentials + `idempotencyKey` (for writes) + `traceId`.
+   - Compute `argsHash = sha256(canonicalJson(businessArgs))` using **recursive deterministic key sorting** (never shallow map sorting or `.toString()`). Strip control arguments (`confirmationToken`, `approvalRequestId`) before hashing.
+   - Build `confirmationRequest.summary` by projecting only the declared `hitl.summaryFields` allowlist and running PII redaction on it—never echo raw sensitive arguments back to the frontend or LLM transcript.
+   - **L2 (`confirm_card`)**: if `confirmationToken` is absent, issue a single-use token bound to `(userId, toolName, argsHash)` (`TTL = 300s`) and return `CONFIRMATION_REQUIRED` without mutating state. On retry, atomically verify & consume.
+   - **L2 (`editable_draft_card` / `diff_confirm_card`)**: lock non-editable fields via `lockedArgsHash` and enforce an explicit `editableFields` allowlist; submit from the frontend directly to a controlled confirmation endpoint (do not route edited values back through the LLM), re-validate schema & permissions, and audit both `originalArgsHash` and `finalArgsHash`.
+   - **L3 (`dual_approval`)**: enforce an independent server-side approval record where `approverId != requesterId` and `argsHash` matches (never accept `approverId` from LLM tool arguments).
+5. **Invoke Legacy Service / Endpoint** — Forward the user's OBO credentials + `idempotencyKey` (for writes) + `traceId`. Sanitize all upstream/store errors so raw SQL or stack traces never reach the LLM.
 6. **Redact PII & Strip Internal Fields** — Apply field allowlist and PII masking before touching the LLM response.
 7. **Apply Output Truncation Budget** — Enforce `maxItems` and `maxBytes`; attach `truncated: true` metadata if trimmed.
 8. **Emit Audit Log** — Record `traceId`, `conversationId`, `userId`, `tenantId`, `toolName`, `riskTier`, `confirmationTokenId`, redacted args, outcome, and latency (in a `finally` block).
 
-## Language Reference Templates
+## Language Reference Templates & Regression Eval Baseline
 
 Pick the template matching the target repository's backend stack (or mirror the exact 8-stage contract if using another language like C#/.NET, PHP/Laravel, or Ruby):
 
@@ -54,12 +56,20 @@ Pick the template matching the target repository's backend stack (or mirror the 
 - **Java (Spring Boot / Spring AI)**: `templates/java-spring-adapter.java`
 - **Python (FastAPI / FastMCP)**: `templates/python-fastmcp-adapter.py`
 - **Go (Gin / Hertz / standard `net/http`)**: `templates/go-gin-adapter.go`
+- **Security & Governance Eval Baseline**: `templates/eval-cases.sample.json` (10 stack-agnostic regression test cases)
+
+## OpenAI-Compatible & Private Model Gateway Resilience
+
+When the MCP runtime sits behind private deployments (vLLM, Ollama, LiteLLM, OneAPI) or third-party OpenAI-compatible gateways:
+- Strip unsupported vendor-only JSON Schema flags (e.g., `strict: true`) at the model-adapter edge if the gateway rejects them, while keeping full JSON Schema validation enforced inside `LegacyApiAdapter`.
+- Never relax OBO authentication, RBAC checks, `summaryFields`/PII redaction, or HITL token validation during model fallback or retry.
 
 ## Required Unit Tests for Every Generated Adapter
 
-Always generate unit tests verifying at least:
+Convert `templates/eval-cases.sample.json` into automated unit/integration tests for your target stack, verifying at least:
 1. Unauthenticated or missing-permission caller is rejected with `PERMISSION_DENIED` before calling the legacy service.
-2. `L2` tool called without `confirmationToken` returns `CONFIRMATION_REQUIRED` and performs **zero** downstream writes.
-3. `L2` tool rejects a replayed, expired, wrong-user, or mutated-argument `confirmationToken`.
-4. `L2` tool succeeds once with a valid `confirmationToken`, forwards OBO auth + idempotency key, and emits an audit log.
-5. `L1` read tool masks configured PII fields and truncates oversized lists to `maxItems`.
+2. LLM-forged caller fields (`tenantId`, `userId`, `operatorId`) cannot override verified OBO caller context.
+3. `L2` tool called without `confirmationToken` returns `CONFIRMATION_REQUIRED` with a projected & PII-redacted `summary` and performs **zero** downstream writes.
+4. `L2` tool rejects replayed, expired, wrong-user, or mutated-argument `confirmationToken` (including nested object mutations).
+5. `L3` tool rejects self-approval (`approverId == requesterId`) and requires independent server-side dual approval.
+6. `L1` read tool masks configured PII fields, truncates oversized responses to `outputBudget`, and sanitizes upstream SQL/stack errors into `UPSTREAM_ERROR`.

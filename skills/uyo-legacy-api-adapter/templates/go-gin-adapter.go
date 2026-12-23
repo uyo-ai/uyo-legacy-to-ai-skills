@@ -29,10 +29,11 @@ type CallerContext struct {
 }
 
 type ConfirmationRequest struct {
-	ConfirmationToken string         `json:"confirmationToken"`
-	ExpiresAt         string         `json:"expiresAt"`
-	Title             string         `json:"title"`
-	Summary           map[string]any `json:"summary"`
+	ConfirmationToken    string         `json:"confirmationToken"`
+	ExpiresAt            string         `json:"expiresAt"`
+	Title                string         `json:"title"`
+	Summary              map[string]any `json:"summary"`
+	DualApprovalRequired bool           `json:"dualApprovalRequired,omitempty"`
 }
 
 type ToolError struct {
@@ -51,8 +52,10 @@ type ToolResult struct {
 }
 
 type ConfirmationStore interface {
-	Issue(ctx context.Context, userID, toolName, argsHash string, ttl time.Duration) (token string, expiresAt string, err error)
+	Issue(ctx context.Context, userID, toolName, argsHash string, ttl time.Duration, dualApprovalRequired bool) (token string, expiresAt string, err error)
 	Consume(ctx context.Context, token, userID, toolName, argsHash string) (bool, error)
+	// ConsumeDualApproval atomically validates a server-side L3 approval record where approverID != requesterID.
+	ConsumeDualApproval(ctx context.Context, token, requesterID, toolName, argsHash string) (bool, error)
 }
 
 type AuditLogger interface {
@@ -63,6 +66,8 @@ type ToolSpec struct {
 	ToolName            string
 	RiskTier            RiskTier
 	RequiredPermissions []string
+	SummaryFields       []string
+	PIIFields           []string
 	ConfirmationTitle   string
 	ExecuteLegacy       func(ctx context.Context, args map[string]any, caller *CallerContext) (any, error)
 }
@@ -76,22 +81,84 @@ func NewLegacyAPIAdapter(confirmStore ConfirmationStore, auditLogger AuditLogger
 	return &LegacyAPIAdapter{confirmStore: confirmStore, auditLogger: auditLogger}
 }
 
-func canonicalArgsHash(rawArgs map[string]any) string {
+func stripControlArgs(rawArgs map[string]any) map[string]any {
 	filtered := make(map[string]any, len(rawArgs))
 	for k, v := range rawArgs {
-		if k == "confirmationToken" {
+		if k == "confirmationToken" || k == "approvalRequestId" {
 			continue
 		}
 		filtered[k] = v
 	}
-	b, _ := json.Marshal(filtered)
+	return filtered
+}
+
+func canonicalArgsHash(businessArgs map[string]any) (string, error) {
+	// encoding/json sorts Go map keys recursively in lexicographical order.
+	b, err := json.Marshal(businessArgs)
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func maskPII(raw string) string {
+	r := []rune(raw)
+	if len(r) <= 4 {
+		return "****"
+	}
+	return string(r[:2]) + "****" + string(r[len(r)-2:])
+}
+
+func redactPII(value any, piiSet map[string]struct{}) any {
+	if len(piiSet) == 0 || value == nil {
+		return value
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			if _, isPII := piiSet[k]; isPII {
+				if s, ok := item.(string); ok {
+					out[k] = maskPII(s)
+					continue
+				}
+			}
+			out[k] = redactPII(item, piiSet)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = redactPII(item, piiSet)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func buildSafeSummary(businessArgs map[string]any, summaryFields []string, piiSet map[string]struct{}) map[string]any {
+	projected := make(map[string]any)
+	if len(summaryFields) > 0 {
+		for _, field := range summaryFields {
+			if val, exists := businessArgs[field]; exists {
+				projected[field] = val
+			}
+		}
+	} else {
+		for k, val := range businessArgs {
+			projected[k] = val
+		}
+	}
+	redacted, _ := redactPII(projected, piiSet).(map[string]any)
+	return redacted
 }
 
 func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs map[string]any, caller *CallerContext) ToolResult {
 	started := time.Now()
-	argsHash := canonicalArgsHash(rawArgs)
+	businessArgs := stripControlArgs(rawArgs)
+	argsHash, hashErr := canonicalArgsHash(businessArgs)
 	status := "error"
 
 	defer func() {
@@ -110,6 +177,12 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 		}
 	}()
 
+	if hashErr != nil {
+		return ToolResult{OK: false, Error: &ToolError{
+			Code: "VALIDATION_ERROR", Message: "Tool arguments are not JSON-serializable.", Retryable: false,
+		}}
+	}
+
 	if caller == nil || caller.UserID == "" || caller.OBOToken == "" {
 		status = "denied"
 		return ToolResult{OK: false, Error: &ToolError{
@@ -126,51 +199,67 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 		}
 	}
 
+	piiSet := make(map[string]struct{}, len(spec.PIIFields))
+	for _, f := range spec.PIIFields {
+		piiSet[f] = struct{}{}
+	}
+
 	if spec.RiskTier == RiskL2 || spec.RiskTier == RiskL3 {
+		dualRequired := spec.RiskTier == RiskL3
 		token, _ := rawArgs["confirmationToken"].(string)
 		if token == "" {
-			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, argsHash, 5*time.Minute)
+			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, argsHash, 5*time.Minute, dualRequired)
 			if err != nil {
-				return ToolResult{OK: false, Error: &ToolError{Code: "UPSTREAM_ERROR", Message: err.Error(), Retryable: true}}
+				// Log raw err server-side with caller.TraceID; never leak internal store/DB details.
+				return ToolResult{OK: false, Error: &ToolError{
+					Code: "UPSTREAM_ERROR", Message: "Failed to initialize confirmation state. Check server audit logs.", Retryable: true,
+				}}
 			}
-			summary := make(map[string]any, len(rawArgs))
-			for k, v := range rawArgs {
-				if k != "confirmationToken" {
-					summary[k] = v
-				}
-			}
+			summary := buildSafeSummary(businessArgs, spec.SummaryFields, piiSet)
 			title := spec.ConfirmationTitle
 			if title == "" {
 				title = fmt.Sprintf("Confirm %s", spec.ToolName)
 			}
 			status = "confirmation_required"
+			msg := "Explicit user confirmation is required before executing this mutation."
+			hint := "Display the confirmation card and re-invoke with confirmationToken after approval."
+			if dualRequired {
+				msg = "Dual approval by a different authorized reviewer is required before executing this high-risk action."
+				hint = "Route this confirmationToken for independent second-party approval (approverID != requesterID) before retrying."
+			}
 			return ToolResult{OK: false, Error: &ToolError{
 				Code:            "CONFIRMATION_REQUIRED",
-				Message:         "Explicit user confirmation is required before executing this mutation.",
+				Message:         msg,
 				Retryable:       false,
-				SuggestedAction: "Display the confirmation card and re-invoke with confirmationToken after approval.",
+				SuggestedAction: hint,
 				ConfirmationRequest: &ConfirmationRequest{
-					ConfirmationToken: issued,
-					ExpiresAt:         expiresAt,
-					Title:             title,
-					Summary:           summary,
+					ConfirmationToken:    issued,
+					ExpiresAt:            expiresAt,
+					Title:                title,
+					Summary:              summary,
+					DualApprovalRequired: dualRequired,
 				},
 			}}
 		}
 
-		consumed, err := a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, argsHash)
+		var (
+			consumed bool
+			err      error
+		)
+		if dualRequired {
+			consumed, err = a.confirmStore.ConsumeDualApproval(ctx, token, caller.UserID, spec.ToolName, argsHash)
+		} else {
+			consumed, err = a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, argsHash)
+		}
 		if err != nil || !consumed {
 			status = "denied"
+			msg := "Confirmation token is invalid, expired, or does not match arguments."
+			if dualRequired {
+				msg = "Dual-approval token is invalid, expired, self-approved, or does not match arguments."
+			}
 			return ToolResult{OK: false, Error: &ToolError{
-				Code: "PERMISSION_DENIED", Message: "Confirmation token is invalid, expired, or does not match arguments.", Retryable: false,
+				Code: "PERMISSION_DENIED", Message: msg, Retryable: false,
 			}}
-		}
-	}
-
-	businessArgs := make(map[string]any, len(rawArgs))
-	for k, v := range rawArgs {
-		if k != "confirmationToken" {
-			businessArgs[k] = v
 		}
 	}
 
@@ -183,6 +272,7 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 		}}
 	}
 
+	safeData := redactPII(data, piiSet)
 	status = "ok"
-	return ToolResult{OK: true, Data: data}
+	return ToolResult{OK: true, Data: safeData}
 }
