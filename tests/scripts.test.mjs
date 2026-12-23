@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +19,7 @@ import {
   runSecurityEval,
 } from '../skills/uyo-legacy-api-adapter/scripts/run-eval.mjs';
 import {
+  computeScopeSha256,
   validateToolManifest,
 } from '../skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs';
 
@@ -53,14 +56,20 @@ test('scan-openapi classifies sample OpenAPI endpoints into L0, L1, L2, L3, and 
   assert.match(md, /`L3`/);
 });
 
-test('validate-manifest passes on valid sample manifest', () => {
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(ROOT, 'examples/order-system/tool-manifest.sample.json'), 'utf8'),
-  );
-  const res = validateToolManifest(manifest);
+test('validate-manifest passes on valid sample manifest with machine-readable sign-off and rejects tampered scope', () => {
+  const manifestPath = path.join(ROOT, 'examples/order-system/tool-manifest.sample.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const res = validateToolManifest(manifest, { requireSignOff: true, manifestPath });
   assert.equal(res.valid, true, `Expected valid manifest, got errors: ${res.errors.join('; ')}`);
   assert.equal(res.errors.length, 0);
   assert.equal(res.warnings.length, 0, `Expected 0 warnings on sample manifest, got: ${res.warnings.join('; ')}`);
+
+  // Mutating tool scope MUST invalidate sign-off hash
+  const mutated = structuredClone(manifest);
+  mutated.tools[0].riskTier = 'L2';
+  const bad = validateToolManifest(mutated, { requireSignOff: true, manifestPath });
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.some((e) => e.includes('sourceReport.sha256 mismatch')));
 });
 
 test('validate-manifest rejects unsafe L2 without HITL, forbidden caller identity fields, and unapproved L3', () => {
@@ -121,7 +130,7 @@ test('validate-manifest rejects unsafe L2 without HITL, forbidden caller identit
   assert.ok(res.errors.some((e) => e.includes('L3 tool is denied by default')));
 });
 
-test('all skills have valid SKILL.md frontmatter matching directory names with uyo- prefix', () => {
+test('all skills have clean standard SKILL.md frontmatter, <=230-char description, when_to_use, and WorkBuddy metadata', () => {
   const skillsDir = path.join(ROOT, 'skills');
   const entries = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory());
   assert.equal(entries.length, 5);
@@ -135,24 +144,32 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     assert.ok(fmMatch, `${dir.name}/SKILL.md missing YAML frontmatter`);
     const fm = fmMatch[1];
     assert.match(fm, new RegExp(`^name:\\s*${dir.name}$`, 'm'), `${dir.name}/SKILL.md name must match folder`);
-    assert.match(fm, /^version:\s*\d+\.\d+\.\d+$/m, `${dir.name}/SKILL.md must declare semver version`);
-    assert.match(fm, /^display_name:\s*.+/m, `${dir.name}/SKILL.md must declare display_name`);
-    assert.match(fm, /^display_name_en:\s*.+/m, `${dir.name}/SKILL.md must declare display_name_en`);
-    const dnEn = /^display_name_en:\s*(.+)$/m.exec(fm);
-    assert.ok(dnEn && dnEn[1].trim().length <= 60, `${dir.name}/SKILL.md display_name_en must be <= 60 chars`);
-    assert.match(fm, /^description:\s*.{20,}/m, `${dir.name}/SKILL.md must have a non-trivial description`);
-    assert.match(fm, /^description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_zh`);
-    assert.match(fm, /^description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_en`);
-    assert.match(fm, /^author:\s*uyo$/m, `${dir.name}/SKILL.md must include top-level author: uyo`);
-    const zhEx = fm.match(/^examples_zh:\n((?:  - .+\n)+)/m);
-    const enEx = fm.match(/^examples_en:\n((?:  - .+\n)+)/m);
-    assert.ok(zhEx && enEx, `${dir.name}/SKILL.md must include examples_zh and examples_en`);
+    assert.match(fm, /^license:\s*MIT$/m, `${dir.name}/SKILL.md must declare license: MIT`);
+    assert.match(fm, /^when_to_use:/m, `${dir.name}/SKILL.md must declare when_to_use`);
+    const descBlock = /^description:\s*[>|]-?\n((?:  .+\n)+)/m.exec(fm);
+    assert.ok(descBlock, `${dir.name}/SKILL.md must have a concise description`);
+    const descLen = descBlock[1].replace(/^  /gm, '').trim().length;
+    assert.ok(descLen >= 20 && descLen <= 230, `${dir.name}/SKILL.md description length (${descLen}) should be 20..230 chars`);
+
+    if (dir.name === 'uyo-legacy-ai-audit') {
+      assert.match(fm, /^allowed-tools:\s*Read,\s*Grep,\s*Glob,\s*Bash\(node:\*\)$/m);
+    }
+
+    assert.match(fm, /^  author:\s*uyo$/m, `${dir.name}/SKILL.md must include metadata.author: uyo`);
+    assert.match(fm, /^  version:\s*\d+\.\d+\.\d+$/m, `${dir.name}/SKILL.md must include metadata.version`);
+    assert.match(fm, /^  display_name:\s*.+/m, `${dir.name}/SKILL.md must include metadata.display_name`);
+    const dnEn = /^  display_name_en:\s*(.+)$/m.exec(fm);
+    assert.ok(dnEn && dnEn[1].trim().length <= 60, `${dir.name}/SKILL.md metadata.display_name_en must be <= 60 chars`);
+    assert.match(fm, /^  description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must include metadata.description_zh`);
+    assert.match(fm, /^  description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must include metadata.description_en`);
+    const zhEx = fm.match(/^  examples_zh:\n((?:    - .+\n)+)/m);
+    const enEx = fm.match(/^  examples_en:\n((?:    - .+\n?)+)/m);
+    assert.ok(zhEx && enEx, `${dir.name}/SKILL.md must include metadata.examples_zh and examples_en`);
     assert.equal(
       zhEx[1].trim().split('\n').length,
       enEx[1].trim().split('\n').length,
       `${dir.name}/SKILL.md examples_zh and examples_en counts must match`,
     );
-    assert.match(fm, /author:\s*uyo/m, `${dir.name}/SKILL.md must include author: uyo`);
   }
 });
 
@@ -210,8 +227,9 @@ test('validate-manifest supports editable_draft_card and diff_confirm_card while
           type: 'object',
           additionalProperties: false,
           properties: {
-            orderNo: { type: 'string' },
-            carrier: { type: 'string' },
+            orderNo: { type: 'string', description: 'Order identifier' },
+            carrier: { type: 'string', description: 'Carrier name' },
+            idempotencyKey: { type: 'string' },
             confirmationToken: { type: 'string' },
           },
         },
@@ -287,6 +305,8 @@ test('validate-manifest supports editable_draft_card and diff_confirm_card while
   assert.ok(badRes.errors.some((e) => e.includes('must NOT allow editing sensitive/control field "tenantId"')));
   assert.ok(badRes.errors.some((e) => e.includes('unknown inputSchema property "nonExistentField"')));
   assert.ok(badRes.errors.some((e) => e.includes('L3 high-risk tool MUST require hitl.mode = "dual_approval"')));
+  assert.ok(badRes.errors.some((e) => e.includes('L3 high-risk tool MUST NOT declare hitl.editableFields')));
+  assert.ok(badRes.errors.some((e) => e.includes('must declare "idempotencyKey"')));
 });
 
 test('scan-routes statically detects Spring, Express/NestJS, FastAPI, Go Gin, ASP.NET Core, and Laravel routes without OpenAPI', () => {
@@ -387,7 +407,7 @@ Route::get('/api/v1/public/regions', [RegionController::class, 'index']);
 
     const md = formatStaticMarkdownReport(result);
     assert.match(md, /Best-Effort Heuristic/);
-    assert.match(md, /manual human verification/i);
+    assert.match(md, /piiScanSupported: false/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -452,6 +472,8 @@ test('validate-manifest emits schema quality warnings for missing descriptions, 
           properties: {
             startDate: { type: 'string' },
             order_status: { type: 'string' },
+            page: { type: 'integer', description: 'Page number', minimum: 1 },
+            pageSize: { type: 'integer', description: 'Page size', minimum: 1, maximum: 50 },
           },
         },
       },
@@ -510,16 +532,74 @@ public class JwtAuthFilter extends OncePerRequestFilter {
       '/api/v2/orders/list',
       '/api/v2/orders/summary',
     ]);
-    assert.ok(res.endpoints.every((e) => e.reasons.some((r) => r.includes('Centralized auth filter/interceptor detected'))));
+    assert.ok(res.endpoints.every((e) => e.reasons.some((r) => r.includes('centralized auth filter detected'))));
+    assert.equal(res.summary.piiScanSupported, false);
     const md = formatStaticMarkdownReport(res);
     assert.match(md, /Centralized Auth Filter\/Interceptor Detected/);
+    assert.match(md, /piiScanSupported: false/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('run-eval executes all 13 security & governance regression cases against the reference adapter', async () => {
+test('run-eval executes all 13 security & governance regression cases and blocks non-local endpoints', async () => {
   const summary = await runSecurityEval();
   assert.equal(summary.total, 13);
   assert.equal(summary.ok, true, `Failed eval cases: ${summary.results.filter((r) => !r.passed).map((r) => `${r.id}:${r.detail}`).join('; ')}`);
+
+  await assert.rejects(
+    () => runSecurityEval({ endpoint: 'https://example.com/invoke' }),
+    /Refusing non-local --endpoint host/,
+  );
+});
+
+test('cross-language canonical SHA-256 golden hash matches between Node/TS and Python templates (including UTF-8 and <>&)', () => {
+  const goldenObj = {
+    z: '中文 & <tag> > 0',
+    a: { d: [3, 2, 1], b: true, c: null },
+  };
+  const canonicalize = (v) =>
+    Array.isArray(v)
+      ? v.map(canonicalize)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonicalize(v[k])]))
+        : v;
+  const nodeHash = crypto.createHash('sha256').update(JSON.stringify(canonicalize(goldenObj))).digest('hex');
+
+  const pyTplDir = path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates');
+  let pyHash = null;
+  try {
+    pyHash = execFileSync(
+      'python3',
+      [
+        '-c',
+        `import importlib.util, json, sys; spec = importlib.util.spec_from_file_location("adapter_tpl", ${JSON.stringify(path.join(pyTplDir, 'python-fastmcp-adapter.py'))}); mod = importlib.util.module_from_spec(spec); sys.modules["adapter_tpl"] = mod; spec.loader.exec_module(mod); print(mod.canonical_args_hash(json.loads(${JSON.stringify(JSON.stringify(goldenObj))})))`,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+
+  if (pyHash !== null) {
+    assert.equal(pyHash, nodeHash, `Cross-language canonical hash mismatch: py=${pyHash} vs node=${nodeHash}`);
+  }
+});
+
+test('scan-openapi prepends OpenAPI 3 servers basePath and caps suggestedToolName at 48 chars', () => {
+  const spec = {
+    openapi: '3.0.3',
+    info: { title: 'Test', version: '1.0' },
+    servers: [{ url: 'https://erp.example.com/gateway/v2' }],
+    paths: {
+      '/orders/very_long_segment_name_that_exceeds_forty_eight_characters_easily': {
+        get: { summary: 'Long route', security: [] },
+      },
+    },
+  };
+  const res = scanOpenApiSpec(spec);
+  assert.equal(res.summary.basePath, '/gateway/v2');
+  assert.equal(res.endpoints[0].path, '/gateway/v2/orders/very_long_segment_name_that_exceeds_forty_eight_characters_easily');
+  assert.ok(res.endpoints[0].suggestedToolName.length <= 48);
+  assert.ok(res.endpoints[0].reasons.some((r) => r.includes('Explicitly marked public')));
 });

@@ -8,10 +8,15 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node-version: [18, 20, 22]
+        exclude:
+          - os: windows-latest
+            node-version: 20
 
     steps:
       - name: Checkout repository
@@ -22,14 +27,39 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Run unit tests (skill frontmatter, OpenAPI scanner, manifest validator)
+      - name: Run unit tests (frontmatter, scanners, validator, sign-off gate, eval & golden hash)
         run: npm test
 
-      - name: Validate sample tool manifest
+      - name: Validate sample tool manifest (strict + sign-off gate)
         run: npm run validate:examples
+
+      - name: Run 13-case reference adapter security eval
+        run: npm run eval
 
       - name: Run 8-stage Adapter CLI demo
         run: npm run demo
+
+  template-syntax-and-links:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Python adapter template syntax
+        run: python3 -m py_compile skills/uyo-legacy-api-adapter/templates/python-fastmcp-adapter.py
+
+      - name: Compile Java adapter template
+        run: |
+          TMPJ=$(mktemp -d)
+          mkdir -p "$TMPJ/com/example/ai/adapter"
+          cp skills/uyo-legacy-api-adapter/templates/java-spring-adapter.java "$TMPJ/com/example/ai/adapter/LegacyApiAdapter.java"
+          javac "$TMPJ/com/example/ai/adapter/LegacyApiAdapter.java"
+          rm -rf "$TMPJ"
 
       - name: Audit relative Markdown links
         run: |
@@ -47,12 +77,12 @@ jobs:
             }
             let broken = 0;
             for (const file of walk(".")) {
-              const txt = fs.readFileSync(file, "utf8");
-              const re = /!?\[[^\]]*\]\(([^)]+)\)/g;
+              const txt = fs.readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "");
+              const re = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
               let m;
               while ((m = re.exec(txt))) {
-                const href = m[1].split("#")[0];
-                if (!href || /^https?:|^mailto:/.test(href)) continue;
+                const href = m[1].replace(/^<|>$/g, "").split("#")[0];
+                if (!href || /^https?:|^mailto:/.test(href) || href.includes("<")) continue;
                 if (!fs.existsSync(path.resolve(path.dirname(file), href))) {
                   console.error("Broken link:", file, "->", href);
                   broken++;

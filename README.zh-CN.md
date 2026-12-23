@@ -42,7 +42,7 @@
 
 | 维度 | 内置开箱支持 | 通用规范扩展 |
 | :--- | :--- | :--- |
-| **后端语言 & Adapter 模板** | **TypeScript / Node.js**（NestJS / Express / Next.js / MCP SDK）、**Java**（Spring Boot / Spring AI）、**Python**（FastAPI / FastMCP）、**Go**（Gin / Hertz / `net/http`）、**C#**（ASP.NET Core / .NET 8+）、**PHP**（Laravel / Symfony / ThinkPHP） | 其他任意后端语言（**Ruby on Rails**、**Kotlin**、**Rust**、**Elixir** 等）均可按同一套 8 阶段契约生成适配层 |
+| **后端语言 & Adapter 模板** | 6 套框架无关核心 Adapter 类：**TypeScript / Node.js**、**Java (17+)**、**Python (3.10+)**、**Go (1.21+)**、**C# (.NET 8+)**、**PHP (8.1+)**（5–15 行代码即可接入 Spring / NestJS / Express / FastAPI / Gin / ASP.NET / Laravel） | 其他任意后端语言（**Ruby on Rails**、**Kotlin**、**Rust**、**Elixir** 等）均可按同一套 8 阶段契约生成适配层 |
 | **存量接口盘点输入源（零依赖）** | `scan-openapi.mjs`（OpenAPI 3.x / Swagger 2.x JSON）· `scan-routes.mjs`（无 Swagger 老系统源码静态扫描：**Spring Boot Java/Kotlin**、**Express/NestJS JS/TS**、**FastAPI Python**、**Gin/Echo Go**、**ASP.NET Core C#**、**Laravel/Symfony PHP**） | 支持结合源码人工/AI 盘点 GraphQL、gRPC/Protobuf、Dubbo 或传统 MVC 路由 |
 | **前端框架 & UI 设计体系** | **React**（Ant Design / shadcn/ui / MUI / Arco / Tailwind）、**Vue 2/3**（Element Plus / Arco / Naive UI / Ant Design Vue）、**Angular**（NG-ZORRO）、**Svelte**、自研 CSS 变量体系 | 任意 Web 前端均可通过 Design Token 提取清单完成 1:1 视觉继承 |
 | **AI 协议 & 模型网关兼容** | **MCP**（Streamable HTTP / stdio）、**AG-UI / SSE**；支持 **OpenAI / Azure**、**Anthropic**、**Gemini**、**DeepSeek**、**通义千问 Qwen** 及私有化 OpenAI 兼容网关（**vLLM** / **Ollama** / **LiteLLM** / **OneAPI**） | 内置 `strict` Schema 剥离与 `thinking`/`web_search` HTTP 400 自动降级规范（绝不降级安全门禁） |
@@ -58,7 +58,7 @@
 | **Phase 0 · 仓库自检与 Brownfield 存量演进** | 自动侦测后端框架、鉴权与数据范围模型、前端组件库及**宿主已有的 AI / 模型配置模块**；若系统已有模型配置页或初版 AI 首页，按 **`Reuse / Extend / Remediate / Build New`** 增量接入，不重复造轮子，同时排查明文 Key、缺管理员权限等存量安全缺陷。 |
 | **Phase 1 · 双模式只读盘点与人工签字门禁** | 有 Swagger 时运行 `scan-openapi.mjs`，无 Swagger 时运行 `scan-routes.mjs` 静态扫描多框架路由与权限注解；按业务语义聚合能力、输出 `L0`–`L3` 风险与 PII 脱敏清单及人天评估（`S/M/L/Exclude`），**强制在门禁 1 暂停等待人工签字确认**。 |
 | **Phase 2 · MCP Tool 标准化与清单自动校验** | 强制 `<domain>_<verb>_<object>` 命名、`additionalProperties: false`、禁止模型传伪造身份字段、强制列表分页上限（`<= 50`）与 `<= 32 KB` 输出截断、幂等键与可自恢复错误体，内置 `validate-manifest.mjs` 自动拦截违规配置。 |
-| **Phase 3 · 8 阶段中间适配层与可执行安全回归套件** | 6 语言模板统一实现：OBO 当前用户透传、RBAC + **防跨租户 IDOR 归属校验**、递归规范 JSON 哈希（SHA-256）、`editableFields` `lockedArgsHash` 锁定校验、确认摘要 `summaryFields` 裁剪与 PII 脱敏、单次防重放确认令牌、**`L3` 独立双人复核（`approverId != requesterId`）**、**写操作超时禁止自动重试（`retryable: false`）**、上游异常脱敏、全量审计日志；内置 13 条可执行安全回归套件 `scripts/run-eval.mjs` + `eval-cases.sample.json`。 |
+| **Phase 3 · 8 阶段中间适配层与参考安全回归套件** | 6 语言框架无关核心模板内置：OBO 当前用户透传、RBAC、fail-closed `summaryFields` 裁剪与 PII 脱敏、跨语言一致的递归规范 JSON 哈希（`argsHash` / `lockedArgsHash`）、`idempotencyKey` 透传、单次防重放确认令牌（TS 含原子内存参考实现）、**`L3` 独立双人复核**、**写操作超时禁止自动重试（`retryable: false`）**、上游异常脱敏与全量审计（含 `TODO(guard)` 防 IDOR / 入参校验 / 输出截断挂点）；配套 13 条订单参考契约安全回归 Runner `scripts/run-eval.mjs`（`--endpoint` 仅限本机 `localhost`）。 |
 | **Phase 4 · 原生风格 AI 工作台、会话裁剪与 Kill Switch** | 强制 **UI 风格预演确认门禁**（`H1`–`H3` 首页 + `B1`–`B3` 业务页悬浮入口/分屏/行内）；支持 **4 种 HITL 确认卡片**（`confirm_card`、`editable_draft_card`、`diff_confirm_card`、`dual_approval`）+ **异步长任务进度卡**；内置**业务文案去技术词护栏**、**会话脱敏落库与上下文裁剪规范**、**一键 Kill Switch 写熔断与无模型单号直通兜底**及管理员**模型供应商配置页**。 |
 
 ---

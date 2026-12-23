@@ -1,6 +1,6 @@
 {
   "name": "uyo-legacy-to-ai-skills",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "author": "uyo",
   "private": true,
   "type": "module",
@@ -24,8 +24,8 @@
     "uyo"
   ],
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "validate:examples": "node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json",
+    "test": "node --test tests/scripts.test.mjs",
+    "validate:examples": "node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json --strict --require-signoff",
     "eval": "node skills/uyo-legacy-api-adapter/scripts/run-eval.mjs",
     "demo": "node examples/order-system/adapter-demo.mjs"
   },
