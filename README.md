@@ -70,8 +70,8 @@ The methodology and governance protocol are **100% stack-agnostic**, while shipp
 | **Phase 0 · Auto-Discovery & Brownfield Mode** | Detects backend stack, auth/RBAC model, UI kit, and existing AI modules. In **Brownfield** repos that already have a Model Provider page or AI homepage, classifies modules into `Reuse / Extend / Remediate / Build New` instead of duplicating or overwriting them. |
 | **Phase 1 · Read-Only Audit & Human Sign-Off** | Scans OpenAPI (`scan-openapi.mjs`) or backend source routes (`scan-routes.mjs`), merges noisy CRUD into business capabilities, assigns `L0`–`L3` tiers, flags PII & permission gaps, estimates effort (`S/M/L/Exclude`), and **halts at Hard Gate 1** for human sign-off. |
 | **Phase 2 · MCP Tool Standard & Manifest Validator** | Enforces `<domain>_<verb>_<object>` naming, `additionalProperties: false`, anti-identity-spoofing rules, list pagination (`<= 50`) & byte budgets (`<= 32 KB`), idempotency keys, recoverable error envelopes, and automated `validate-manifest.mjs` checks. |
-| **Phase 3 · 8-Stage Adapter & Security Eval Baseline** | Non-invasive intermediate Adapter enforcing OBO auth, RBAC/data scope, recursive canonical JSON SHA-256 hashing, `summaryFields` projection + PII redaction on confirmation cards, single-use anti-replay tokens, **`L3` independent dual-approval (`approverId != requesterId`)**, sanitized upstream errors, full audit logs, plus a 10-case stack-agnostic security regression baseline (`eval-cases.sample.json`). |
-| **Phase 4 · Native-Style AI Workbench & Provider Admin** | Mandatory **UI Style Preview Gate** (`H1`–`H3` Homepage presets & `B1`–`B3` Business Module presets including Floating AI Launcher + removable Page Reference Chip), **4 HITL card modes** (`confirm_card`, `editable_draft_card` with `editableFields` allowlist, `diff_confirm_card` Old→New comparison, `dual_approval`) + **Async Long-Running Task Card**, **No-Jargon Business Copy Guardrail** (separating end-user copy from admin collapsible diagnostics), and an admin-only **Model Provider Configuration** page (encrypted write-only keys, SSRF guard, Web Search DLP). |
+| **Phase 3 · 8-Stage Adapter & Executable Security Eval** | Non-invasive intermediate Adapter enforcing OBO auth, RBAC + **anti-IDOR cross-tenant ownership**, recursive canonical JSON SHA-256 hashing, `editableFields` `lockedArgsHash` verification, `summaryFields` projection + PII redaction, single-use anti-replay tokens, **`L3` independent dual-approval (`approverId != requesterId`)**, **write-timeout no-auto-retry (`retryable: false`)**, sanitized upstream errors, full audit logs, plus a 13-case executable regression runner (`scripts/run-eval.mjs` + `eval-cases.sample.json`). |
+| **Phase 4 · Native-Style AI Workbench, Lifecycle & Kill Switch** | Mandatory **UI Style Preview Gate** (`H1`–`H3` Homepage & `B1`–`B3` Business Module presets), **4 HITL card modes** (`confirm_card`, `editable_draft_card`, `diff_confirm_card`, `dual_approval`) + **Async Long-Running Task Card**, **No-Jargon Business Copy Guardrail**, **Conversation Redacted Persistence & Context Compaction**, **Runtime Kill Switch (`read_only_safe` / `disabled`) + Zero-LLM Direct Lookup Fallback**, and an admin-only **Model Provider Configuration** page. |
 
 ---
 
@@ -192,6 +192,9 @@ node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-s
 
 # Run the 8-stage Adapter CLI demo
 npm run demo
+
+# Run the 13-case executable security & governance regression suite (also supports --endpoint http://localhost:PORT/invoke)
+npm run eval
 
 # Run built-in script & governance regression tests
 npm test

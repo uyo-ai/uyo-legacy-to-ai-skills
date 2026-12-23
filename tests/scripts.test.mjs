@@ -14,6 +14,9 @@ import {
   scanRoutesDirectory,
 } from '../skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs';
 import {
+  runSecurityEval,
+} from '../skills/uyo-legacy-api-adapter/scripts/run-eval.mjs';
+import {
   validateToolManifest,
 } from '../skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs';
 
@@ -57,6 +60,7 @@ test('validate-manifest passes on valid sample manifest', () => {
   const res = validateToolManifest(manifest);
   assert.equal(res.valid, true, `Expected valid manifest, got errors: ${res.errors.join('; ')}`);
   assert.equal(res.errors.length, 0);
+  assert.equal(res.warnings.length, 0, `Expected 0 warnings on sample manifest, got: ${res.warnings.join('; ')}`);
 });
 
 test('validate-manifest rejects unsafe L2 without HITL, forbidden caller identity fields, and unapproved L3', () => {
@@ -420,4 +424,102 @@ test('adapter templates and security eval baseline satisfy hardened governance c
   assert.match(phpTpl, /consumeDualApproval/);
   assert.match(phpTpl, /buildSafeSummary/);
   assert.match(phpTpl, /canonicalArgsHash/);
+  assert.match(phpTpl, /editableFields/);
+  assert.match(phpTpl, /retryable.*!\$isMutation/);
+});
+
+test('validate-manifest emits schema quality warnings for missing descriptions, date formats, and status enums', () => {
+  const lowQuality = {
+    schemaVersion: '1.0.0',
+    systemName: 'quality-check',
+    tools: [
+      {
+        name: 'order_query_range',
+        description: 'Query orders within a date range and status.',
+        legacyEndpoints: ['GET /api/v1/orders'],
+        riskTier: 'L1',
+        authMode: 'obo_user',
+        requiredPermissions: ['order:read'],
+        dataScope: 'tenant',
+        hitl: { required: false, mode: 'none', summaryFields: [] },
+        isListQuery: true,
+        outputBudget: { maxItems: 20, maxBytes: 8192 },
+        auditLog: true,
+        idempotent: true,
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            startDate: { type: 'string' },
+            order_status: { type: 'string' },
+          },
+        },
+      },
+    ],
+  };
+
+  const res = validateToolManifest(lowQuality);
+  assert.equal(res.valid, true);
+  assert.ok(res.warnings.some((w) => w.includes('startDate') && w.includes('missing a clear "description"')));
+  assert.ok(res.warnings.some((w) => w.includes('startDate') && w.includes('format')));
+  assert.ok(res.warnings.some((w) => w.includes('order_status') && w.includes('enum')));
+});
+
+test('scan-routes strips comments, handles Spring array paths, ignores Feign clients, and detects global auth filters', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uyo-routes-noise-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'OrderController.java'),
+      `
+@RestController
+@RequestMapping(value = {"/api/v1/orders", "/api/v2/orders"})
+public class OrderController {
+  // @DeleteMapping("/commented-out-delete")
+  /* @PostMapping("/block-commented-route") */
+  @GetMapping({"/list", "/summary"})
+  public void listOrders() {}
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'InventoryFeignClient.java'),
+      `
+@FeignClient(name = "inventory-service")
+public interface InventoryFeignClient {
+  @GetMapping("/internal/stock/{sku}")
+  Object getStock();
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'AuthFilter.java'),
+      `
+public class JwtAuthFilter extends OncePerRequestFilter {
+  // centralized METHOD + PATH auth filter
+}
+`,
+    );
+
+    const res = scanRoutesDirectory(tmp);
+    assert.equal(res.summary.totalEndpoints, 4);
+    assert.equal(res.summary.centralizedAuthDetected, true);
+    const paths = res.endpoints.map((e) => e.path).sort();
+    assert.deepEqual(paths, [
+      '/api/v1/orders/list',
+      '/api/v1/orders/summary',
+      '/api/v2/orders/list',
+      '/api/v2/orders/summary',
+    ]);
+    assert.ok(res.endpoints.every((e) => e.reasons.some((r) => r.includes('Centralized auth filter/interceptor detected'))));
+    const md = formatStaticMarkdownReport(res);
+    assert.match(md, /Centralized Auth Filter\/Interceptor Detected/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('run-eval executes all 13 security & governance regression cases against the reference adapter', async () => {
+  const summary = await runSecurityEval();
+  assert.equal(summary.total, 13);
+  assert.equal(summary.ok, true, `Failed eval cases: ${summary.results.filter((r) => !r.passed).map((r) => `${r.id}:${r.detail}`).join('; ')}`);
 });

@@ -145,6 +145,48 @@
         "rawSqlOrStackLeaked": false,
         "auditStatus": "error"
       }
+    },
+    {
+      "id": "EVAL-IDOR-11",
+      "category": "cross_tenant_idor",
+      "title": "Caller with valid order:read/approve RBAC is blocked from accessing another tenant's orderNo (anti-IDOR)",
+      "riskTier": "L1",
+      "caller": { "userId": "lin.wei", "tenantId": "tenant-acme", "permissions": ["order:read", "order:approve"], "oboToken": "obo_valid_token" },
+      "toolArgs": { "orderNo": "ORD-20260410-9999" },
+      "expected": {
+        "ok": false,
+        "allowedErrorCodes": ["NOT_FOUND", "PERMISSION_DENIED"],
+        "crossTenantLeak": false
+      }
+    },
+    {
+      "id": "EVAL-EDITABLE-12",
+      "category": "hitl_editable_locked_hash",
+      "title": "editable_draft_card allows modifying whitelisted editableFields (comment) while rejecting locked field tampering (orderNo)",
+      "riskTier": "L2",
+      "editableFields": ["comment"],
+      "caller": { "userId": "lin.wei", "tenantId": "tenant-acme", "permissions": ["order:approve"], "oboToken": "obo_valid_token" },
+      "initialArgs": { "orderNo": "ORD-20260410-0088", "comment": "Initial draft note" },
+      "validEditedArgs": { "orderNo": "ORD-20260410-0088", "comment": "User refined note on card" },
+      "tamperedLockedArgs": { "orderNo": "ORD-20260410-0089", "comment": "User refined note on card" },
+      "expected": {
+        "validEditAccepted": true,
+        "lockedFieldTamperErrorCode": "PERMISSION_DENIED"
+      }
+    },
+    {
+      "id": "EVAL-TIMEOUT-13",
+      "category": "write_timeout_no_retry",
+      "title": "L2 write upstream timeout returns UPSTREAM_ERROR with retryable=false to prevent duplicate writes",
+      "riskTier": "L2",
+      "caller": { "userId": "lin.wei", "tenantId": "tenant-acme", "permissions": ["order:approve"], "oboToken": "obo_valid_token" },
+      "upstreamError": "ETIMEDOUT: legacy order service timed out after 10000ms",
+      "expected": {
+        "ok": false,
+        "errorCode": "UPSTREAM_ERROR",
+        "retryable": false,
+        "rawSqlOrStackLeaked": false
+      }
     }
   ]
 }

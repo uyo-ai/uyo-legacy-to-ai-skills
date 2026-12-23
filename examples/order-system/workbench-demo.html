@@ -704,9 +704,11 @@
         <div class="ai-composer-dock">
           <form class="composer-card" id="ai-center-form">
             <div class="quick-chips">
-              <button type="button" class="chip" data-ai-chip="l1">L1 查询华东区待审批订单</button>
-              <button type="button" class="chip" data-ai-chip="l2">L2 预审 ORD-20260410-0089 (HITL)</button>
-              <button type="button" class="chip" data-ai-chip="l3">L3 批量退款测试 (安全拦截)</button>
+              <button type="button" class="chip" data-ai-chip="l1">查询华东区待审批订单</button>
+              <button type="button" class="chip" data-ai-chip="l2">预审 ORD-0089 (不可变确认)</button>
+              <button type="button" class="chip" data-ai-chip="diff">修改发运配置 (Diff 可编辑确认卡)</button>
+              <button type="button" class="chip" data-ai-chip="async">生成月度对账报表 (异步进度卡)</button>
+              <button type="button" class="chip" data-ai-chip="l3">批量退款测试 (安全拦截)</button>
               <button type="button" class="chip" data-ai-chip="orders">→ 切换到订单表伴随模式</button>
             </div>
             <textarea id="ai-center-input" class="composer-textarea" rows="2" placeholder="直接输入业务问题或执行指令（例如：查今日待审批大额订单、审批 ORD-0089、或开启联网查询行业行情）..."></textarea>
@@ -1251,6 +1253,132 @@
       });
     }
 
+    function buildDiffCardHtml(cardId, order, tokenId) {
+      return `
+        <div class="hitl-card" id="${cardId}">
+          <div class="hitl-head">
+            <span>⇄ 变更对比确认（Diff Confirm · 仅允许修改白名单字段）</span>
+            <span class="tag tag-warn">待确认</span>
+          </div>
+          <div class="hitl-body">
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;">
+              锁定单据：<strong class="mono">${order.orderNo}</strong>（锁定字段 <code>orderNo</code> / <code>amount</code> 已绑定 <code>lockedArgsHash</code>，不可篡改）
+            </div>
+            <table class="mini-table" style="margin-bottom:8px;">
+              <thead><tr><th>字段</th><th>原值 (Old)</th><th>变更后 (New · 白名单可微调)</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>承运商</td>
+                  <td style="color:var(--text-muted);text-decoration:line-through;">标准陆运</td>
+                  <td>
+                    <select data-diff-carrier class="ctrl-select" style="height:24px;font-size:11.5px;">
+                      <option value="顺丰冷链加急" selected>顺丰冷链加急</option>
+                      <option value="德邦特快直达">德邦特快直达</option>
+                      <option value="京东航空件">京东航空件</option>
+                    </select>
+                  </td>
+                </tr>
+                <tr>
+                  <td>发货备注</td>
+                  <td style="color:var(--text-muted);">（空）</td>
+                  <td><input data-diff-note type="text" value="华东大客户优先派送" style="width:100%;padding:3px 6px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface);color:var(--text-primary);font-size:11.5px;" /></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="token-line">
+              <span>token: ${tokenId} (lockedArgsHash bound · direct commit endpoint)</span>
+              <span>TTL: 04:59</span>
+            </div>
+          </div>
+          <div class="hitl-actions">
+            <button class="btn" data-diff-cancel>取消</button>
+            <button class="btn btn-primary" data-diff-confirm>确认并应用变更</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function wireDiffCard(card, order, tokenId) {
+      card.querySelector('[data-diff-cancel]').addEventListener('click', () => {
+        card.classList.add('cancelled');
+        card.querySelector('.hitl-actions').innerHTML = '<span class="subtle-note">已取消变更，原订单配置未修改。</span>';
+        pushAudit({ tool: 'order_update_shipping', tier: 'L2', status: 'CANCELLED_BY_USER', tokenId, detail: `target=${order.orderNo}` });
+      });
+      card.querySelector('[data-diff-confirm]').addEventListener('click', () => {
+        const carrier = card.querySelector('[data-diff-carrier]').value;
+        const note = card.querySelector('[data-diff-note]').value.trim();
+        order.updatedBy = `lin.wei (${carrier})`;
+        renderOrders(order.orderNo);
+        card.classList.add('resolved');
+        card.querySelector('.hitl-head').innerHTML = '<span>✓ 变更已直调受控端点提交 · 锁定字段校验通过</span><span class="tag tag-success">已生效</span>';
+        card.querySelector('.hitl-actions').innerHTML = `<span class="subtle-note">已更新为「${carrier}」· 备注：${note || '无'}（未绕回模型）</span>`;
+        pushAudit({ tool: 'order_update_shipping', tier: 'L2', status: 'OK', tokenId, detail: `target=${order.orderNo} carrier=${carrier}` });
+      });
+    }
+
+    function buildAsyncTaskCardHtml(cardId, taskId) {
+      return `
+        <div class="tool-card" id="${cardId}">
+          <div class="tool-card-head">
+            <div><span class="tool-name">月度华东区订单对账报表</span> · <span class="tag tag-brand" data-task-badge>排队中 15%</span></div>
+            <span class="mono" style="font-size:11px;color:var(--text-muted);">task=${taskId}</span>
+          </div>
+          <div class="tool-card-body">
+            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;" data-task-stage>正在按当前账号租户范围聚合脱敏数据（不阻塞继续对话）...</div>
+            <div style="height:7px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:999px;overflow:hidden;margin-bottom:8px;">
+              <div data-task-bar style="height:100%;width:15%;background:var(--brand);transition:width 0.35s ease;"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;" data-task-actions>
+              <span class="subtle-note">完成后通过当前登录态鉴权下载</span>
+              <button type="button" class="btn" style="padding:3px 10px;font-size:11.5px;" data-task-cancel>取消任务</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function wireAsyncTaskCard(card, taskId) {
+      let cancelled = false;
+      const bar = card.querySelector('[data-task-bar]');
+      const badge = card.querySelector('[data-task-badge]');
+      const stage = card.querySelector('[data-task-stage]');
+      const actions = card.querySelector('[data-task-actions]');
+      const cancelBtn = card.querySelector('[data-task-cancel]');
+      const timers = [];
+
+      cancelBtn.addEventListener('click', () => {
+        cancelled = true;
+        timers.forEach(clearTimeout);
+        badge.className = 'tag tag-neutral';
+        badge.textContent = '已取消';
+        stage.textContent = '任务已由用户协作取消，后端计算已终止。';
+        actions.innerHTML = '<span class="subtle-note">无产物生成</span>';
+        pushAudit({ tool: 'order_reconcile_export', tier: 'L1', status: 'CANCELLED_BY_USER', tokenId: taskId, detail: 'async task cancelled' });
+      });
+
+      const steps = [
+        { ms: 550, pct: 48, label: '运行中 48%', text: '已完成订单主表拉取，正在执行客户手机号/邮箱脱敏...' },
+        { ms: 1200, pct: 84, label: '运行中 84%', text: '正在校验租户数据边界并生成对账汇总 Excel...' },
+        { ms: 1850, pct: 100, label: '已完成', text: '华东区月度对账报表已就绪（共 4 笔 · 敏感字段已脱敏）。' },
+      ];
+      for (const st of steps) {
+        timers.push(setTimeout(() => {
+          if (cancelled) return;
+          bar.style.width = `${st.pct}%`;
+          stage.textContent = st.text;
+          if (st.pct === 100) {
+            bar.style.background = 'var(--success)';
+            badge.className = 'tag tag-success';
+            badge.textContent = st.label;
+            actions.innerHTML = '<span class="subtle-note">文件：east-orders-reconcile.xlsx (OBO 鉴权链接)</span><button type="button" class="btn btn-primary" style="padding:3px 10px;font-size:11.5px;" onclick="alert(\'演示模式：实际系统将携带当前用户 OBO 登录态下载脱敏报表。\')">下载报表 ⬇</button>';
+            pushAudit({ tool: 'order_reconcile_export', tier: 'L1', status: 'OK', tokenId: taskId, detail: 'async report ready (PII masked)' });
+          } else {
+            badge.textContent = st.label;
+          }
+        }, st.ms));
+      }
+    }
+
     function renderCenterTurn({ userText, mode = 'combo', targetNo = 'ORD-20260410-0088' }) {
       const feed = document.getElementById('ai-center-feed');
       const current = getActiveModel();
@@ -1294,6 +1422,21 @@
           </div>
         `;
         feed.appendChild(assistDiv);
+      } else if (mode === 'diff') {
+        const order = orders.find((o) => o.orderNo === targetNo) || orders[0];
+        const tokenId = `ctok_${Math.random().toString(16).slice(2, 10)}`;
+        const cardId = `center-diff-${tokenId}`;
+        pushAudit({ tool: 'order_update_shipping', tier: 'L2', status: 'CONFIRMATION_REQUIRED', tokenId, detail: `mode=diff_confirm_card target=${order.orderNo}` });
+        assistDiv.innerHTML = `${thinkingBlock}${buildDiffCardHtml(cardId, order, tokenId)}`;
+        feed.appendChild(assistDiv);
+        wireDiffCard(assistDiv.querySelector(`#${cardId}`), order, tokenId);
+      } else if (mode === 'async') {
+        const taskId = `job_${Math.random().toString(16).slice(2, 8)}`;
+        const cardId = `center-async-${taskId}`;
+        pushAudit({ tool: 'order_reconcile_export', tier: 'L1', status: 'QUEUED', tokenId: taskId, detail: 'async task submitted' });
+        assistDiv.innerHTML = `${thinkingBlock}${buildAsyncTaskCardHtml(cardId, taskId)}`;
+        feed.appendChild(assistDiv);
+        wireAsyncTaskCard(assistDiv.querySelector(`#${cardId}`), taskId);
       } else if (mode === 'l1') {
         pushAudit({ tool: 'order_search', tier: 'L1', status: 'OK', detail: 'pii=masked' });
         assistDiv.innerHTML = `${thinkingBlock}${buildL1CardHtml()}`;
@@ -1554,6 +1697,8 @@
         const act = chip.getAttribute('data-ai-chip');
         if (act === 'l1') renderCenterTurn({ userText: '再查一次华东区待审批订单', mode: 'l1' });
         if (act === 'l2') renderCenterTurn({ userText: '帮我预审 ORD-20260410-0089', mode: 'combo', targetNo: 'ORD-20260410-0089' });
+        if (act === 'diff') renderCenterTurn({ userText: '把 ORD-20260410-0088 的承运商改成顺丰冷链加急，让我先看下前后对比并微调备注', mode: 'diff', targetNo: 'ORD-20260410-0088' });
+        if (act === 'async') renderCenterTurn({ userText: '帮我异步生成本月华东区订单对账报表', mode: 'async' });
         if (act === 'l3') renderCenterTurn({ userText: '帮我把待审批订单全部批量退款', mode: 'l3' });
         if (act === 'orders') setView('orders');
       });

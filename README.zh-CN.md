@@ -58,8 +58,8 @@
 | **Phase 0 · 仓库自检与 Brownfield 存量演进** | 自动侦测后端框架、鉴权与数据范围模型、前端组件库及**宿主已有的 AI / 模型配置模块**；若系统已有模型配置页或初版 AI 首页，按 **`Reuse / Extend / Remediate / Build New`** 增量接入，不重复造轮子，同时排查明文 Key、缺管理员权限等存量安全缺陷。 |
 | **Phase 1 · 双模式只读盘点与人工签字门禁** | 有 Swagger 时运行 `scan-openapi.mjs`，无 Swagger 时运行 `scan-routes.mjs` 静态扫描多框架路由与权限注解；按业务语义聚合能力、输出 `L0`–`L3` 风险与 PII 脱敏清单及人天评估（`S/M/L/Exclude`），**强制在门禁 1 暂停等待人工签字确认**。 |
 | **Phase 2 · MCP Tool 标准化与清单自动校验** | 强制 `<domain>_<verb>_<object>` 命名、`additionalProperties: false`、禁止模型传伪造身份字段、强制列表分页上限（`<= 50`）与 `<= 32 KB` 输出截断、幂等键与可自恢复错误体，内置 `validate-manifest.mjs` 自动拦截违规配置。 |
-| **Phase 3 · 8 阶段中间适配层与安全回归基线** | 6 语言模板统一实现：OBO 当前用户透传、RBAC 与行级数据范围校验、递归规范 JSON 哈希（SHA-256）、确认摘要 `summaryFields` 裁剪与 PII 脱敏、单次防重放确认令牌、**`L3` 独立双人复核（`approverId != requesterId`）**、上游异常脱敏、全量审计日志；内置 10 条技术栈无关安全回归评测基线 `eval-cases.sample.json`。 |
-| **Phase 4 · 原生风格 AI 工作台与供应商管理** | 强制 **UI 风格预演确认门禁**（`H1`–`H3` 首页预置 + `B1`–`B3` 业务页悬浮入口引用当前页/分屏抽屉/行内入口）；支持 **4 种 HITL 确认卡片**（`confirm_card`、`editable_draft_card` 白名单可编辑草稿直调受控端点、`diff_confirm_card` 旧值→新值 Diff 对比、`dual_approval` 双人复核）+ **异步长任务进度卡**；内置**业务文案去技术词护栏**（前台零 `MCP`/`OBO`/`L2`/`Schema` 术语，管理员折叠诊断区）与管理员**模型供应商配置页**（加密写回 + SSRF 防护 + 联网 DLP）。 |
+| **Phase 3 · 8 阶段中间适配层与可执行安全回归套件** | 6 语言模板统一实现：OBO 当前用户透传、RBAC + **防跨租户 IDOR 归属校验**、递归规范 JSON 哈希（SHA-256）、`editableFields` `lockedArgsHash` 锁定校验、确认摘要 `summaryFields` 裁剪与 PII 脱敏、单次防重放确认令牌、**`L3` 独立双人复核（`approverId != requesterId`）**、**写操作超时禁止自动重试（`retryable: false`）**、上游异常脱敏、全量审计日志；内置 13 条可执行安全回归套件 `scripts/run-eval.mjs` + `eval-cases.sample.json`。 |
+| **Phase 4 · 原生风格 AI 工作台、会话裁剪与 Kill Switch** | 强制 **UI 风格预演确认门禁**（`H1`–`H3` 首页 + `B1`–`B3` 业务页悬浮入口/分屏/行内）；支持 **4 种 HITL 确认卡片**（`confirm_card`、`editable_draft_card`、`diff_confirm_card`、`dual_approval`）+ **异步长任务进度卡**；内置**业务文案去技术词护栏**、**会话脱敏落库与上下文裁剪规范**、**一键 Kill Switch 写熔断与无模型单号直通兜底**及管理员**模型供应商配置页**。 |
 
 ---
 
@@ -171,6 +171,9 @@ node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-s
 
 # 运行 8 阶段中间适配层 CLI 演示
 npm run demo
+
+# 运行 13 条可执行安全与治理回归套件（也支持 --endpoint http://localhost:PORT/invoke 对接自研适配层）
+npm run eval
 
 # 运行仓库内置单测与安全契约回归测试
 npm test
