@@ -105,12 +105,20 @@ class LegacyApiAdapter:
         execute_legacy: Callable[[dict[str, Any], CallerContext], Awaitable[Any]],
         pii_fields: Sequence[str] = (),
         summary_fields: Sequence[str] = (),
+        editable_fields: Sequence[str] = (),
         confirmation_title: str | None = None,
         build_summary: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         started = time.monotonic()
         business_args = strip_control_args(raw_args)
         args_hash = canonical_args_hash(business_args)
+        editable_set = frozenset(editable_fields) if risk_tier == "L2" else frozenset()
+        verification_hash = (
+            canonical_args_hash({k: v for k, v in business_args.items() if k not in editable_set})
+            if editable_set
+            else args_hash
+        )
+        is_mutation = risk_tier in ("L2", "L3")
         pii_set = frozenset(pii_fields)
         status = "error"
 
@@ -145,7 +153,7 @@ class LegacyApiAdapter:
                     issued_token, expires_at = await self._confirmation_store.issue(
                         user_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=args_hash,
+                        args_hash=verification_hash,
                         ttl_seconds=300,
                         dual_approval_required=dual_required,
                     )
@@ -172,6 +180,7 @@ class LegacyApiAdapter:
                                 "title": confirmation_title or f"Confirm {tool_name}",
                                 "summary": summary,
                                 "dualApprovalRequired": dual_required,
+                                **({"editableFields": sorted(editable_set)} if editable_set else {}),
                             },
                         },
                     }
@@ -181,14 +190,14 @@ class LegacyApiAdapter:
                         token=token,
                         requester_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=args_hash,
+                        args_hash=verification_hash,
                     )
                 else:
                     ok = await self._confirmation_store.consume(
                         token=token,
                         user_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=args_hash,
+                        args_hash=verification_hash,
                     )
                 if not ok:
                     status = "denied"
@@ -212,14 +221,17 @@ class LegacyApiAdapter:
         except Exception:
             status = "error"
             # Log full exception server-side with caller.trace_id; never expose raw tracebacks/SQL to LLM.
-            return {
-                "ok": False,
-                "error": {
-                    "code": "UPSTREAM_ERROR",
-                    "message": "Upstream business service failed. Check server audit logs using traceId.",
-                    "retryable": True,
-                },
+            # Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
+            err: dict[str, Any] = {
+                "code": "UPSTREAM_ERROR",
+                "message": "Upstream business service failed. Check server audit logs using traceId.",
+                "retryable": not is_mutation,
             }
+            if is_mutation:
+                err["suggestedAction"] = (
+                    "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+                )
+            return {"ok": False, "error": err}
         finally:
             if caller and caller.user_id:
                 await self._audit_logger.record(

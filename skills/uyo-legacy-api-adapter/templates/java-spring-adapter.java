@@ -37,7 +37,8 @@ public class LegacyApiAdapter {
       Instant expiresAt,
       String title,
       Map<String, Object> summary,
-      boolean dualApprovalRequired
+      boolean dualApprovalRequired,
+      Set<String> editableFields
   ) {}
 
   public record ToolError(
@@ -101,6 +102,7 @@ public class LegacyApiAdapter {
       List<String> requiredPermissions,
       String confirmationTitle,
       List<String> summaryFields,
+      Set<String> editableFields,
       Set<String> piiFields,
       BiFunction<Map<String, Object>, CallerContext, T> legacyInvoker
   ) {}
@@ -118,6 +120,15 @@ public class LegacyApiAdapter {
     Map<String, Object> safeRawArgs = rawArgs == null ? Collections.emptyMap() : rawArgs;
     Map<String, Object> businessArgs = stripControlArgs(safeRawArgs);
     String argsHash = canonicalArgsHash(businessArgs);
+    Set<String> editableSet = (spec.riskTier() == RiskTier.L2 && spec.editableFields() != null)
+        ? spec.editableFields()
+        : Collections.emptySet();
+    // For editable_draft_card / diff_confirm_card (L2 only), bind token to locked (non-editable) fields.
+    // L3 ALWAYS hashes full businessArgs and never allows editable downgrade.
+    String verificationHash = editableSet.isEmpty()
+        ? argsHash
+        : canonicalArgsHash(excludeKeys(businessArgs, editableSet));
+    boolean isMutation = spec.riskTier() == RiskTier.L2 || spec.riskTier() == RiskTier.L3;
     String status = "error";
 
     try {
@@ -146,12 +157,14 @@ public class LegacyApiAdapter {
           ConfirmationRequest req = confirmationStore.issue(
               caller.userId(),
               spec.toolName(),
-              argsHash,
+              verificationHash,
               Duration.ofMinutes(5),
               spec.confirmationTitle(),
               summary,
               dualRequired
           );
+          ConfirmationRequest enrichedReq = new ConfirmationRequest(
+              req.confirmationToken(), req.expiresAt(), req.title(), req.summary(), dualRequired, editableSet);
           status = "confirmation_required";
           String msg = dualRequired
               ? "Dual approval by a different authorized approver is required before executing this high-risk action."
@@ -159,12 +172,12 @@ public class LegacyApiAdapter {
           String hint = dualRequired
               ? "Route this confirmationToken to a second authorized approver (approverId != requesterId) before retrying."
               : "Show the confirmation card and re-invoke with confirmationToken after approval.";
-          return ToolResult.failure(new ToolError("CONFIRMATION_REQUIRED", msg, false, hint, req));
+          return ToolResult.failure(new ToolError("CONFIRMATION_REQUIRED", msg, false, hint, enrichedReq));
         }
 
         boolean consumed = dualRequired
-            ? confirmationStore.consumeDualApproval(token, caller.userId(), spec.toolName(), argsHash)
-            : confirmationStore.consume(token, caller.userId(), spec.toolName(), argsHash);
+            ? confirmationStore.consumeDualApproval(token, caller.userId(), spec.toolName(), verificationHash)
+            : confirmationStore.consume(token, caller.userId(), spec.toolName(), verificationHash);
         if (!consumed) {
           status = "denied";
           String msg = dualRequired
@@ -183,8 +196,16 @@ public class LegacyApiAdapter {
     } catch (Exception ex) {
       status = "error";
       // Log full exception server-side with caller.traceId(); never leak raw SQL/stack traces to the LLM.
+      // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
+      String suggestedAction = isMutation
+          ? "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+          : "You may retry this read operation once or inspect audit logs with traceId.";
       return ToolResult.failure(new ToolError(
-          "UPSTREAM_ERROR", "Upstream business service failed. Check audit logs with traceId.", true, null, null));
+          "UPSTREAM_ERROR",
+          "Upstream business service failed. Check audit logs with traceId.",
+          !isMutation,
+          suggestedAction,
+          null));
     } finally {
       if (caller != null && caller.userId() != null && auditLogger != null) {
         auditLogger.record(
@@ -192,6 +213,16 @@ public class LegacyApiAdapter {
             spec.toolName(), spec.riskTier(), status, System.currentTimeMillis() - start, argsHash);
       }
     }
+  }
+
+  private static Map<String, Object> excludeKeys(Map<String, Object> source, Set<String> keysToExclude) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> entry : source.entrySet()) {
+      if (!keysToExclude.contains(entry.getKey())) {
+        out.put(entry.getKey(), entry.getValue());
+      }
+    }
+    return out;
   }
 
   private static Map<String, Object> stripControlArgs(Map<String, Object> rawArgs) {

@@ -34,6 +34,7 @@ type ConfirmationRequest struct {
 	Title                string         `json:"title"`
 	Summary              map[string]any `json:"summary"`
 	DualApprovalRequired bool           `json:"dualApprovalRequired,omitempty"`
+	EditableFields       []string       `json:"editableFields,omitempty"`
 }
 
 type ToolError struct {
@@ -67,6 +68,7 @@ type ToolSpec struct {
 	RiskTier            RiskTier
 	RequiredPermissions []string
 	SummaryFields       []string
+	EditableFields      []string
 	PIIFields           []string
 	ConfirmationTitle   string
 	ExecuteLegacy       func(ctx context.Context, args map[string]any, caller *CallerContext) (any, error)
@@ -90,6 +92,16 @@ func stripControlArgs(rawArgs map[string]any) map[string]any {
 		filtered[k] = v
 	}
 	return filtered
+}
+
+func excludeKeys(args map[string]any, excluded map[string]struct{}) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if _, skip := excluded[k]; !skip {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func canonicalArgsHash(businessArgs map[string]any) (string, error) {
@@ -159,6 +171,19 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 	started := time.Now()
 	businessArgs := stripControlArgs(rawArgs)
 	argsHash, hashErr := canonicalArgsHash(businessArgs)
+	editableSet := make(map[string]struct{})
+	var editableList []string
+	if spec.RiskTier == RiskL2 && len(spec.EditableFields) > 0 {
+		for _, f := range spec.EditableFields {
+			editableSet[f] = struct{}{}
+			editableList = append(editableList, f)
+		}
+	}
+	verificationHash := argsHash
+	if hashErr == nil && len(editableSet) > 0 {
+		verificationHash, hashErr = canonicalArgsHash(excludeKeys(businessArgs, editableSet))
+	}
+	isMutation := spec.RiskTier == RiskL2 || spec.RiskTier == RiskL3
 	status := "error"
 
 	defer func() {
@@ -208,11 +233,11 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 		dualRequired := spec.RiskTier == RiskL3
 		token, _ := rawArgs["confirmationToken"].(string)
 		if token == "" {
-			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, argsHash, 5*time.Minute, dualRequired)
+			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, verificationHash, 5*time.Minute, dualRequired)
 			if err != nil {
 				// Log raw err server-side with caller.TraceID; never leak internal store/DB details.
 				return ToolResult{OK: false, Error: &ToolError{
-					Code: "UPSTREAM_ERROR", Message: "Failed to initialize confirmation state. Check server audit logs.", Retryable: true,
+					Code: "UPSTREAM_ERROR", Message: "Failed to initialize confirmation state. Check server audit logs.", Retryable: false,
 				}}
 			}
 			summary := buildSafeSummary(businessArgs, spec.SummaryFields, piiSet)
@@ -238,6 +263,7 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 					Title:                title,
 					Summary:              summary,
 					DualApprovalRequired: dualRequired,
+					EditableFields:       editableList,
 				},
 			}}
 		}
@@ -247,9 +273,9 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 			err      error
 		)
 		if dualRequired {
-			consumed, err = a.confirmStore.ConsumeDualApproval(ctx, token, caller.UserID, spec.ToolName, argsHash)
+			consumed, err = a.confirmStore.ConsumeDualApproval(ctx, token, caller.UserID, spec.ToolName, verificationHash)
 		} else {
-			consumed, err = a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, argsHash)
+			consumed, err = a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, verificationHash)
 		}
 		if err != nil || !consumed {
 			status = "denied"
@@ -267,8 +293,13 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 	if err != nil {
 		status = "error"
 		// Log raw err server-side with caller.TraceID; never leak internal SQL/stack details to the LLM.
+		// Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
+		suggested := ""
+		if isMutation {
+			suggested = "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+		}
 		return ToolResult{OK: false, Error: &ToolError{
-			Code: "UPSTREAM_ERROR", Message: "Upstream business service failed. Check server audit logs using traceId.", Retryable: true,
+			Code: "UPSTREAM_ERROR", Message: "Upstream business service failed. Check server audit logs using traceId.", Retryable: !isMutation, SuggestedAction: suggested,
 		}}
 	}
 

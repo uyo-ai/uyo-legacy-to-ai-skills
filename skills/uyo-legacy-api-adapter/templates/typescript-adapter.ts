@@ -33,6 +33,7 @@ export interface ToolResult<T = unknown> {
       title: string;
       summary: Record<string, unknown>;
       dualApprovalRequired?: boolean;
+      editableFields?: readonly string[];
     };
   };
 }
@@ -85,6 +86,8 @@ export interface AdapterToolConfig<TArgs extends Record<string, unknown>, TResul
   maxBytes?: number;
   piiFields?: readonly string[];
   summaryFields?: readonly string[];
+  /** L2 editable_draft_card / diff_confirm_card allowlist; non-editable fields remain locked via lockedArgsHash. */
+  editableFields?: readonly string[];
   confirmationTitle?: string;
   buildConfirmationSummary?: (args: TArgs) => Record<string, unknown>;
   executeLegacy: (args: TArgs, caller: CallerContext) => Promise<TResult>;
@@ -110,6 +113,14 @@ function stripControlArgs<TArgs extends Record<string, unknown>>(
 ): Omit<TArgs, 'confirmationToken' | 'approvalRequestId'> {
   const { confirmationToken: _ignoredToken, approvalRequestId: _ignoredReq, ...businessArgs } = rawArgs;
   return businessArgs as Omit<TArgs, 'confirmationToken' | 'approvalRequestId'>;
+}
+
+function excludeKeys(obj: Record<string, unknown>, keys: ReadonlySet<string>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!keys.has(k)) out[k] = v;
+  }
+  return out;
 }
 
 function canonicalHash(businessArgs: Record<string, unknown>): string {
@@ -194,6 +205,11 @@ export class LegacyApiAdapter {
     const startedAt = Date.now();
     const businessArgs = stripControlArgs(rawArgs);
     const argsHash = canonicalHash(businessArgs);
+    const editableSet =
+      config.riskTier === 'L2' && config.editableFields?.length ? new Set(config.editableFields) : new Set<string>();
+    const verificationHash =
+      editableSet.size > 0 ? canonicalHash(excludeKeys(businessArgs, editableSet)) : argsHash;
+    const isMutation = config.riskTier === 'L2' || config.riskTier === 'L3';
     const piiSet = new Set(config.piiFields ?? []);
     let status: 'ok' | 'confirmation_required' | 'denied' | 'error' = 'error';
 
@@ -230,7 +246,7 @@ export class LegacyApiAdapter {
           const issued = await this.confirmationStore.issue({
             userId: caller.userId,
             toolName: config.toolName,
-            argsHash,
+            argsHash: verificationHash,
             ttlSeconds: 300,
             dualApprovalRequired: dualRequired,
           });
@@ -252,6 +268,7 @@ export class LegacyApiAdapter {
                 title: config.confirmationTitle ?? `Confirm ${config.toolName}`,
                 summary: buildSafeSummary(businessArgs, config as AdapterToolConfig<TArgs, unknown>, piiSet),
                 dualApprovalRequired: dualRequired,
+                ...(editableSet.size > 0 ? { editableFields: [...editableSet] } : {}),
               },
             },
           };
@@ -263,14 +280,14 @@ export class LegacyApiAdapter {
                 token,
                 requesterId: caller.userId,
                 toolName: config.toolName,
-                argsHash,
+                argsHash: verificationHash,
               })
             : false
           : await this.confirmationStore.consume({
               token,
               userId: caller.userId,
               toolName: config.toolName,
-              argsHash,
+              argsHash: verificationHash,
             });
 
         if (!consumed) {
@@ -304,12 +321,19 @@ export class LegacyApiAdapter {
       };
     } catch {
       status = 'error';
+      // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
       return {
         ok: false,
         error: {
           code: 'UPSTREAM_ERROR',
           message: 'Upstream business service failed. Check server audit logs using traceId.',
-          retryable: true,
+          retryable: !isMutation,
+          ...(isMutation
+            ? {
+                suggestedAction:
+                  'Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first.',
+              }
+            : {}),
         },
       };
     } finally {

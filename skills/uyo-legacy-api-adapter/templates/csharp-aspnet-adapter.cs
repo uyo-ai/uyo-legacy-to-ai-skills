@@ -33,7 +33,8 @@ public sealed record ConfirmationRequest(
     DateTimeOffset ExpiresAt,
     string Title,
     IDictionary<string, object?> Summary,
-    bool DualApprovalRequired = false
+    bool DualApprovalRequired = false,
+    IReadOnlySet<string>? EditableFields = null
 );
 
 public sealed record ToolError(
@@ -92,6 +93,7 @@ public sealed record ToolSpec(
     IReadOnlyList<string> RequiredPermissions,
     string ConfirmationTitle,
     IReadOnlyList<string> SummaryFields,
+    IReadOnlySet<string> EditableFields,
     IReadOnlySet<string> PiiFields,
     Func<IDictionary<string, object?>, CallerContext, CancellationToken, Task<object?>> ExecuteLegacy
 );
@@ -123,6 +125,13 @@ public sealed class LegacyApiAdapter
         var safeRawArgs = rawArgs ?? new Dictionary<string, object?>();
         var businessArgs = StripControlArgs(safeRawArgs);
         var argsHash = CanonicalArgsHash(businessArgs);
+        IReadOnlySet<string> editableSet = spec.RiskTier == RiskTier.L2 && spec.EditableFields.Count > 0
+            ? spec.EditableFields
+            : new HashSet<string>();
+        var verificationHash = editableSet.Count > 0
+            ? CanonicalArgsHash(ExcludeKeys(businessArgs, editableSet))
+            : argsHash;
+        var isMutation = spec.RiskTier is RiskTier.L2 or RiskTier.L3;
         var status = "error";
 
         try
@@ -153,7 +162,7 @@ public sealed class LegacyApiAdapter
                 if (string.IsNullOrWhiteSpace(token))
                 {
                     var (issuedToken, expiresAt) = await _confirmationStore.IssueAsync(
-                        caller.UserId, spec.ToolName, argsHash, TimeSpan.FromMinutes(5), dualRequired, ct);
+                        caller.UserId, spec.ToolName, verificationHash, TimeSpan.FromMinutes(5), dualRequired, ct);
                     var summary = BuildSafeSummary(businessArgs, spec.SummaryFields, spec.PiiFields);
                     status = "confirmation_required";
                     var msg = dualRequired
@@ -168,12 +177,18 @@ public sealed class LegacyApiAdapter
                         msg,
                         false,
                         hint,
-                        new ConfirmationRequest(issuedToken, expiresAt, spec.ConfirmationTitle, summary, dualRequired)));
+                        new ConfirmationRequest(
+                            issuedToken,
+                            expiresAt,
+                            spec.ConfirmationTitle,
+                            summary,
+                            dualRequired,
+                            editableSet.Count > 0 ? editableSet : null)));
                 }
 
                 var consumed = dualRequired
-                    ? await _confirmationStore.ConsumeDualApprovalAsync(token, caller.UserId, spec.ToolName, argsHash, ct)
-                    : await _confirmationStore.ConsumeAsync(token, caller.UserId, spec.ToolName, argsHash, ct);
+                    ? await _confirmationStore.ConsumeDualApprovalAsync(token, caller.UserId, spec.ToolName, verificationHash, ct)
+                    : await _confirmationStore.ConsumeAsync(token, caller.UserId, spec.ToolName, verificationHash, ct);
 
                 if (!consumed)
                 {
@@ -194,10 +209,15 @@ public sealed class LegacyApiAdapter
         {
             status = "error";
             // Log full exception server-side with caller.TraceId; never leak raw SQL/stack traces to the LLM.
+            // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
+            var suggestedAction = isMutation
+                ? "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+                : null;
             return ToolResult.Failure(new ToolError(
                 "UPSTREAM_ERROR",
                 "Upstream business service failed. Check server audit logs using traceId.",
-                true));
+                !isMutation,
+                suggestedAction));
         }
         finally
         {
@@ -217,6 +237,18 @@ public sealed class LegacyApiAdapter
                 }, ct);
             }
         }
+    }
+
+    private static IDictionary<string, object?> ExcludeKeys(
+        IDictionary<string, object?> source,
+        IReadOnlySet<string> excluded)
+    {
+        var copy = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var kv in source)
+        {
+            if (!excluded.Contains(kv.Key)) copy[kv.Key] = kv.Value;
+        }
+        return copy;
     }
 
     private static IDictionary<string, object?> StripControlArgs(IDictionary<string, object?> rawArgs)

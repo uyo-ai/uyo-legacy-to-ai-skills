@@ -74,6 +74,7 @@ final class LegacyApiAdapter
      *   riskTier: 'L0'|'L1'|'L2'|'L3',
      *   requiredPermissions: list<string>,
      *   summaryFields?: list<string>,
+     *   editableFields?: list<string>,
      *   piiFields?: list<string>,
      *   confirmationTitle?: string,
      *   executeLegacy: Closure(array<string, mixed>, CallerContext): mixed
@@ -86,6 +87,15 @@ final class LegacyApiAdapter
         $startedAt = microtime(true);
         $businessArgs = self::stripControlArgs($rawArgs);
         $argsHash = self::canonicalArgsHash($businessArgs);
+        $tier = $spec['riskTier'];
+        $editableFields = ($tier === 'L2' && !empty($spec['editableFields']))
+            ? array_values($spec['editableFields'])
+            : [];
+        $editableSet = array_flip($editableFields);
+        $verificationHash = $editableSet !== []
+            ? self::canonicalArgsHash(array_diff_key($businessArgs, $editableSet))
+            : $argsHash;
+        $isMutation = ($tier === 'L2' || $tier === 'L3');
         $piiFields = array_flip($spec['piiFields'] ?? []);
         $status = 'error';
 
@@ -117,7 +127,6 @@ final class LegacyApiAdapter
                 }
             }
 
-            $tier = $spec['riskTier'];
             if ($tier === 'L2' || $tier === 'L3') {
                 $dualRequired = ($tier === 'L3');
                 $token = isset($rawArgs['confirmationToken']) && is_string($rawArgs['confirmationToken'])
@@ -128,7 +137,7 @@ final class LegacyApiAdapter
                     $issued = $this->confirmationStore->issue(
                         $caller->userId,
                         $spec['toolName'],
-                        $argsHash,
+                        $verificationHash,
                         300,
                         $dualRequired,
                     );
@@ -138,6 +147,17 @@ final class LegacyApiAdapter
                         $piiFields,
                     );
                     $status = 'confirmation_required';
+
+                    $confirmReq = [
+                        'confirmationToken' => $issued['token'],
+                        'expiresAt' => $issued['expiresAt'],
+                        'title' => $spec['confirmationTitle'] ?? ('Confirm ' . $spec['toolName']),
+                        'summary' => $summary,
+                        'dualApprovalRequired' => $dualRequired,
+                    ];
+                    if ($editableFields !== []) {
+                        $confirmReq['editableFields'] = $editableFields;
+                    }
 
                     return [
                         'ok' => false,
@@ -150,20 +170,14 @@ final class LegacyApiAdapter
                             'suggestedAction' => $dualRequired
                                 ? 'Route this confirmationToken to an independent approver (approverId != requesterId) before retrying.'
                                 : 'Display the confirmation card and retry with confirmationToken after approval.',
-                            'confirmationRequest' => [
-                                'confirmationToken' => $issued['token'],
-                                'expiresAt' => $issued['expiresAt'],
-                                'title' => $spec['confirmationTitle'] ?? ('Confirm ' . $spec['toolName']),
-                                'summary' => $summary,
-                                'dualApprovalRequired' => $dualRequired,
-                            ],
+                            'confirmationRequest' => $confirmReq,
                         ],
                     ];
                 }
 
                 $consumed = $dualRequired
-                    ? $this->confirmationStore->consumeDualApproval($token, $caller->userId, $spec['toolName'], $argsHash)
-                    : $this->confirmationStore->consume($token, $caller->userId, $spec['toolName'], $argsHash);
+                    ? $this->confirmationStore->consumeDualApproval($token, $caller->userId, $spec['toolName'], $verificationHash)
+                    : $this->confirmationStore->consume($token, $caller->userId, $spec['toolName'], $verificationHash);
 
                 if (!$consumed) {
                     $status = 'denied';
@@ -188,14 +202,16 @@ final class LegacyApiAdapter
         } catch (Throwable) {
             $status = 'error';
             // Log full exception server-side with $caller->traceId; never leak raw SQL/stack traces to the LLM.
-            return [
-                'ok' => false,
-                'error' => [
-                    'code' => 'UPSTREAM_ERROR',
-                    'message' => 'Upstream business service failed. Check server audit logs using traceId.',
-                    'retryable' => true,
-                ],
+            // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
+            $error = [
+                'code' => 'UPSTREAM_ERROR',
+                'message' => 'Upstream business service failed. Check server audit logs using traceId.',
+                'retryable' => !$isMutation,
             ];
+            if ($isMutation) {
+                $error['suggestedAction'] = 'Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first.';
+            }
+            return ['ok' => false, 'error' => $error];
         } finally {
             if ($caller !== null && $caller->userId !== '') {
                 $this->auditLogger->record([
