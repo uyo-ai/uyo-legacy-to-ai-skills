@@ -17,7 +17,24 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const DEFAULT_CASES_PATH = fileURLToPath(new URL('../templates/eval-cases.sample.json', import.meta.url));
 const DEMO_ADAPTER_PATH = fileURLToPath(new URL('../../../examples/order-system/adapter-demo.mjs', import.meta.url));
 
+function assertLocalEndpoint(endpoint) {
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    throw new Error(`Invalid --endpoint URL: ${endpoint}`);
+  }
+  const allowedHosts = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported --endpoint scheme "${parsed.protocol}". Only http/https to localhost is allowed.`);
+  }
+  if (!allowedHosts.has(parsed.hostname)) {
+    throw new Error(`Refusing non-local --endpoint host "${parsed.hostname}". run-eval.mjs only calls localhost/127.0.0.1 adapters.`);
+  }
+}
+
 async function invokeViaHttp(endpoint, toolName, caller, args) {
+  assertLocalEndpoint(endpoint);
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -27,6 +44,7 @@ async function invokeViaHttp(endpoint, toolName, caller, args) {
 }
 
 export async function runSecurityEval({ casesPath = DEFAULT_CASES_PATH, endpoint = null } = {}) {
+  if (endpoint) assertLocalEndpoint(endpoint);
   const evalDoc = JSON.parse(fs.readFileSync(path.resolve(casesPath), 'utf8'));
   let adapter = null;
   if (!endpoint) {

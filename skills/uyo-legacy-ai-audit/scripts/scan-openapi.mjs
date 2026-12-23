@@ -32,6 +32,29 @@ const PLUMBING_PATTERNS = [
 
 const PII_FIELD_RE = /(phone|mobile|tel|email|idcard|id_card|identity|ssn|passport|bank|card_no|cardno|account_no|password|secret|token|salary|address)/i;
 
+function extractSpecBasePath(spec) {
+  if (typeof spec.basePath === 'string' && spec.basePath.trim()) {
+    const bp = spec.basePath.trim().replace(/\/+$/, '');
+    return bp === '/' ? '' : bp;
+  }
+  if (Array.isArray(spec.servers) && typeof spec.servers[0]?.url === 'string') {
+    const rawUrl = spec.servers[0].url.trim();
+    if (/^https?:\/\//i.test(rawUrl)) {
+      try {
+        const p = new URL(rawUrl).pathname.replace(/\/+$/, '');
+        return p === '/' ? '' : p;
+      } catch {
+        return '';
+      }
+    }
+    if (rawUrl.startsWith('/')) {
+      const p = rawUrl.replace(/\/+$/, '');
+      return p === '/' ? '' : p;
+    }
+  }
+  return '';
+}
+
 function normalizeToolName(method, routePath, operationId) {
   if (operationId && /^[a-zA-Z0-9_.-]+$/.test(operationId)) {
     return operationId
@@ -39,7 +62,7 @@ function normalizeToolName(method, routePath, operationId) {
       .replace(/[.-]+/g, '_')
       .toLowerCase()
       .replace(/^_+|_+$/g, '')
-      .slice(0, 64);
+      .slice(0, 48);
   }
   const segments = routePath
     .replace(/^\/api(\/v\d+)?/i, '')
@@ -56,7 +79,7 @@ function normalizeToolName(method, routePath, operationId) {
     delete: 'delete',
   }[method] ?? method;
   const joined = [verb, ...segments].join('_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
-  return (joined || `${verb}_resource`).slice(0, 64);
+  return (joined || `${verb}_resource`).slice(0, 48);
 }
 
 function collectPropertyNames(schema, spec, seen = new Set(), acc = new Set()) {
@@ -185,10 +208,13 @@ export function classifyEndpoint(method, routePath, op, spec) {
     reasons.push(`Potential PII field(s): ${piiCandidates.slice(0, 4).join(', ')}`);
   }
 
+  const explicitlyPublic = Array.isArray(op.security) && op.security.length === 0;
   const hasSecurity = Array.isArray(op.security)
     ? op.security.length > 0
     : Array.isArray(spec.security) && spec.security.length > 0;
-  if (!hasSecurity && tier !== 'L0') {
+  if (explicitlyPublic && tier !== 'L0') {
+    reasons.push('Explicitly marked public (security: []); verify no sensitive tenant data is exposed');
+  } else if (!hasSecurity && tier !== 'L0') {
     reasons.push('No OpenAPI security scheme declared; confirm auth middleware manually');
   }
 
@@ -216,18 +242,28 @@ export function scanOpenApiSpec(spec) {
   if (!spec || typeof spec !== 'object' || !spec.paths || typeof spec.paths !== 'object') {
     throw new Error('Invalid OpenAPI/Swagger JSON: missing top-level "paths" object');
   }
+  const basePath = extractSpecBasePath(spec);
   const endpoints = [];
-  for (const [routePath, pathItem] of Object.entries(spec.paths)) {
+  for (const [rawRoutePath, pathItem] of Object.entries(spec.paths)) {
     if (!pathItem || typeof pathItem !== 'object') continue;
+    const fullRoutePath = basePath && !rawRoutePath.startsWith(basePath)
+      ? `${basePath}${rawRoutePath.startsWith('/') ? '' : '/'}${rawRoutePath}`
+      : rawRoutePath;
+    const pathParams = Array.isArray(pathItem.parameters) ? pathItem.parameters : [];
     for (const [method, op] of Object.entries(pathItem)) {
       if (!HTTP_METHODS.has(method.toLowerCase()) || !op || typeof op !== 'object') continue;
-      endpoints.push(classifyEndpoint(method, routePath, op, spec));
+      const mergedOp = pathParams.length > 0
+        ? { ...op, parameters: [...pathParams, ...(Array.isArray(op.parameters) ? op.parameters : [])] }
+        : op;
+      endpoints.push(classifyEndpoint(method, fullRoutePath, mergedOp, spec));
     }
   }
 
   const summary = {
     title: spec.info?.title ?? 'Untitled API',
     version: spec.info?.version ?? 'unknown',
+    specFormat: spec.openapi ? `openapi ${spec.openapi}` : spec.swagger ? `swagger ${spec.swagger}` : 'unknown',
+    basePath: basePath || '/',
     totalEndpoints: endpoints.length,
     byTier: { L0: 0, L1: 0, L2: 0, L3: 0, EXCLUDE: 0 },
   };
