@@ -8,10 +8,21 @@ const TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,47}$/;
 const VALID_TIERS = new Set(['L0', 'L1', 'L2', 'L3']);
 const VALID_AUTH_MODES = new Set(['session', 'obo_user']);
 const VALID_SCOPES = new Set(['public', 'self', 'department', 'tenant', 'org']);
-const VALID_HITL_MODES = new Set(['none', 'confirm_card', 'dual_approval']);
+const VALID_HITL_MODES = new Set([
+  'none',
+  'confirm_card',
+  'editable_draft_card',
+  'diff_confirm_card',
+  'dual_approval',
+]);
 const FORBIDDEN_CALLER_PROPS = new Set([
   'currentUserId', 'current_user_id', 'operatorId', 'operator_id',
   'callerUserId', 'caller_user_id', 'authToken', 'auth_token', 'accessToken', 'access_token',
+]);
+const FORBIDDEN_EDITABLE_FIELDS = new Set([
+  ...FORBIDDEN_CALLER_PROPS,
+  'tenantId', 'tenant_id', 'userId', 'user_id', 'role', 'roles', 'permissions',
+  'confirmationToken', 'approvalRequestId',
 ]);
 
 export function validateToolManifest(manifest) {
@@ -84,14 +95,36 @@ export function validateToolManifest(manifest) {
 
     const hitl = tool.hitl;
     if (!hitl || typeof hitl !== 'object' || typeof hitl.required !== 'boolean' || !VALID_HITL_MODES.has(hitl.mode)) {
-      errors.push(`${prefix}: hitl must specify { required: boolean, mode: "none" | "confirm_card" | "dual_approval" }`);
+      errors.push(`${prefix}: hitl must specify { required: boolean, mode: "none" | "confirm_card" | "editable_draft_card" | "diff_confirm_card" | "dual_approval" }`);
     } else {
       if (tool.riskTier === 'L2') {
         if (!hitl.required || hitl.mode === 'none') {
-          errors.push(`${prefix}: L2 mutation tool MUST require HITL confirmation (mode: "confirm_card" or "dual_approval")`);
+          errors.push(`${prefix}: L2 mutation tool MUST require HITL confirmation (mode: "confirm_card", "editable_draft_card", "diff_confirm_card", or "dual_approval")`);
         }
         if (!Array.isArray(hitl.summaryFields) || hitl.summaryFields.length === 0) {
           errors.push(`${prefix}: L2 tool must declare hitl.summaryFields for the confirmation card`);
+        }
+      }
+      if (hitl.mode === 'editable_draft_card') {
+        if (!Array.isArray(hitl.editableFields) || hitl.editableFields.length === 0) {
+          errors.push(`${prefix}: hitl.mode "editable_draft_card" must declare a non-empty hitl.editableFields allowlist`);
+        }
+      }
+      if (Array.isArray(hitl.editableFields)) {
+        const schemaProps = tool.inputSchema?.properties && typeof tool.inputSchema.properties === 'object'
+          ? tool.inputSchema.properties
+          : null;
+        for (const field of hitl.editableFields) {
+          if (typeof field !== 'string' || !field.trim()) {
+            errors.push(`${prefix}: hitl.editableFields must contain non-empty field names`);
+            continue;
+          }
+          if (FORBIDDEN_EDITABLE_FIELDS.has(field)) {
+            errors.push(`${prefix}: hitl.editableFields must NOT allow editing sensitive/control field "${field}"`);
+          }
+          if (schemaProps && !(field in schemaProps)) {
+            errors.push(`${prefix}: hitl.editableFields references unknown inputSchema property "${field}"`);
+          }
         }
       }
       if (tool.riskTier === 'L3') {

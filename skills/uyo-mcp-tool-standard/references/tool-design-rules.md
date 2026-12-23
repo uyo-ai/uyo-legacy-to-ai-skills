@@ -48,8 +48,24 @@ Never leak raw SQL/stack traces to the model. Every tool error must return a str
 
 ## 6. Two-Phase HITL Execution Protocol (`L2` / `L3`)
 
-1. Model calls `L2` tool **without** `confirmationToken`.
-2. Adapter validates auth, RBAC, and input schema, checks business preconditions, and **does NOT mutate state**. Instead it issues a single-use short-TTL `confirmationToken` bound to `(userId, toolName, canonicalArgsHash)` and returns `code: "CONFIRMATION_REQUIRED"` with `confirmationRequest`.
+### 6.1 Immutable Confirmation (`confirm_card` / `dual_approval`)
+1. Model calls `L2`/`L3` tool **without** `confirmationToken`.
+2. Adapter validates auth, RBAC, and input schema, checks business preconditions, and **does NOT mutate state**. Instead it issues a single-use short-TTL `confirmationToken` bound to `(userId, toolName, canonicalArgsHash)` and returns `code: "CONFIRMATION_REQUIRED"` with a projected & PII-redacted `confirmationRequest.summary`.
 3. Workbench UI renders a native confirmation card showing the exact summary.
-4. When the human clicks **Confirm**, the workbench sends the confirmation approval (passing `confirmationToken` back to the tool/adapter).
-5. Adapter verifies `(token unused, not expired, userId matches, toolName matches, argsHash matches)`, marks token consumed, invokes the legacy API with `idempotencyKey`, writes an audit log entry, and returns the result.
+4. When the human clicks **Confirm**, the workbench sends the confirmation approval (passing `confirmationToken` back to the tool/adapter). For `L3` (`dual_approval`), a second independent authenticated reviewer (`approverId != requesterId`) must approve the server-side request before execution.
+5. Adapter verifies `(token unused, not expired, userId matches, toolName matches, argsHash matches, and approverId != requesterId for L3)`, marks token consumed, invokes the legacy API with `idempotencyKey`, writes an audit log entry, and returns the result.
+
+### 6.2 Editable Draft & Diff Confirmation (`editable_draft_card` / `diff_confirm_card`)
+When users frequently fine-tune generated fields (e.g., creating drafts, editing multi-field settings, revising copy/rules) before committing:
+1. Declare `hitl.mode: "editable_draft_card"` (or `"diff_confirm_card"`) plus an explicit `hitl.editableFields` allowlist (sensitive identity/control fields like `tenantId`, `userId`, `role`, `permissions`, `confirmationToken` are forbidden in `editableFields`).
+2. On phase 1, the Adapter locks all non-editable fields via `lockedArgsHash` and issues a single-use `confirmationToken` bound to `(userId, toolName, lockedArgsHash, editableFields)`.
+3. On phase 2, the frontend submits user-edited fields **directly to a controlled confirmation/commit endpoint**—never routing edited values back through the LLM where prompt injection or hallucination could alter them.
+4. The server validates the token, verifies `lockedArgsHash` is unchanged, ensures only fields within `editableFields` changed, re-runs full JSON Schema and business permission validation, consumes the single-use token, and logs both `originalArgsHash` and `finalArgsHash` in the audit trail.
+5. `L3` high-risk operations MUST still require `dual_approval` and cannot downgrade to `editable_draft_card`.
+
+## 7. OpenAI-Compatible & Private Model Gateway Fallback Rules
+
+When integrating with private deployments (`vLLM`, `Ollama`, `LiteLLM`, `OneAPI`) or third-party OpenAI-compatible gateways:
+1. **Tool Schema Compatibility**: If a gateway rejects vendor-specific JSON Schema extensions (such as `strict: true` or unsupported draft keywords), strip those outer transport hints at the LLM gateway adapter edge while keeping full schema validation enforced inside `LegacyApiAdapter`.
+2. **Capability Fallback on HTTP 400**: If a request fails with HTTP `400` because the selected model/gateway rejects `reasoning_effort`/`thinking` or `web_search` parameters, retry **once** without the unsupported capability parameter and surface a calm non-technical notice to the user (e.g., "Switched to standard response mode because this model does not support deep thinking").
+3. **Zero Security Downgrade**: Fallback retries MUST NEVER disable or relax OBO authentication, RBAC checks, PII redaction, `outputBudget`, or `L2`/`L3` HITL confirmation rules.

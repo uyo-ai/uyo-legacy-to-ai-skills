@@ -46,7 +46,10 @@ For every approved capability:
    - `authMode`: `"obo_user"` (required for `L1`/`L2`/`L3`; `"session"` or `"obo_user"` for `L0`)
    - `requiredPermissions`: non-empty string array for `L1`/`L2`/`L3`
    - `dataScope`: `"public" | "self" | "department" | "tenant" | "org"`
-   - `hitl`: `{ "required": boolean, "mode": "none" | "confirm_card" | "dual_approval", "summaryFields": string[] }`
+   - `hitl`: `{ "required": boolean, "mode": "none" | "confirm_card" | "editable_draft_card" | "diff_confirm_card" | "dual_approval", "summaryFields": string[], "editableFields"?: string[] }`
+     - Use `editable_draft_card` (requires explicit non-empty `editableFields` allowlist) when users need to fine-tune draft/form fields before submitting directly to a controlled backend endpoint.
+     - Use `diff_confirm_card` when modifying existing records so users inspect exact `old -> new` field changes before confirming.
+     - `L3` high-risk tools MUST remain `dual_approval` and cannot downgrade to `editable_draft_card`.
    - `outputBudget`: `{ "maxItems": number, "maxBytes": number }` (list tools `maxItems <= 50`, all tools `maxBytes <= 32768`)
    - `piiRedactionFields`: array of field names to mask/strip
    - `auditLog`: `true` (mandatory for all `L2`/`L3`, recommended for `L1`)
