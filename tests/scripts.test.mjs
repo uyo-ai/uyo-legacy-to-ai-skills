@@ -133,6 +133,14 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     assert.match(fm, /^description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_zh`);
     assert.match(fm, /^description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_en`);
     assert.match(fm, /^author:\s*uyo$/m, `${dir.name}/SKILL.md must include top-level author: uyo`);
+    const zhEx = fm.match(/^examples_zh:\n((?:  - .+\n)+)/m);
+    const enEx = fm.match(/^examples_en:\n((?:  - .+\n)+)/m);
+    assert.ok(zhEx && enEx, `${dir.name}/SKILL.md must include examples_zh and examples_en`);
+    assert.equal(
+      zhEx[1].trim().split('\n').length,
+      enEx[1].trim().split('\n').length,
+      `${dir.name}/SKILL.md examples_zh and examples_en counts must match`,
+    );
     assert.match(fm, /author:\s*uyo/m, `${dir.name}/SKILL.md must include author: uyo`);
   }
 });

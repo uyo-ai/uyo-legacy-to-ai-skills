@@ -14,6 +14,7 @@ examples_zh:
 examples_en:
   - "Use uyo-legacy-to-ai to audit our order APIs, estimate effort and HITL rules, and wait for sign-off before generating adapters and a native AI workbench"
   - "Modernize this admin dashboard with an AI-first home dialog, floating page-reference launcher, and admin-only Model Provider settings"
+  - "Scan our openapi.json first to identify which write endpoints require human confirmation and which high-risk endpoints must be denied by default"
 metadata:
   author: uyo
 ---
