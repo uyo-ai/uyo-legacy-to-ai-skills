@@ -2,7 +2,8 @@
 /**
  * Zero-dependency read-only static route scanner for legacy repositories without OpenAPI/Swagger.
  * Best-effort heuristic extractor for Spring Boot (Java/Kotlin), Express/NestJS (JS/TS),
- * FastAPI (Python), and Gin/Echo (Go). Outputs the exact same JSON/Markdown structure as scan-openapi.mjs.
+ * FastAPI (Python), Gin/Echo (Go), ASP.NET Core (C#), and Laravel/Symfony (PHP).
+ * Outputs the exact same JSON/Markdown structure as scan-openapi.mjs.
  *
  * Usage:
  *   node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <src-dir> [--format markdown|json]
@@ -19,7 +20,7 @@ const SKIP_DIRS = new Set([
   '.venv', 'venv', '__pycache__', '.pytest_cache', 'vendor',
   'coverage', '.next', '.nuxt', 'tests', 'test', '__tests__', 'spec',
 ]);
-const SOURCE_EXTS = new Set(['.java', '.kt', '.ts', '.js', '.mjs', '.cjs', '.py', '.go']);
+const SOURCE_EXTS = new Set(['.java', '.kt', '.ts', '.js', '.mjs', '.cjs', '.py', '.go', '.cs', '.php']);
 const MAX_FILE_BYTES = 512 * 1024;
 
 function joinRoutePaths(prefix, subPath) {
@@ -204,6 +205,103 @@ function extractGoRoutes(content, relFile) {
   return routes;
 }
 
+function extractAspNetRoutes(content, relFile) {
+  const routes = [];
+  const classMatch = /\bclass\s+(\w+)\b/.exec(content);
+  const classStartIdx = classMatch ? classMatch.index : -1;
+  const controllerSlug = classMatch
+    ? classMatch[1].replace(/Controller$/i, '').toLowerCase()
+    : '';
+  const classRouteMatch = /\[Route\s*\(\s*["']([^"']+)["']\s*\)\]/.exec(content);
+  let classPrefix = classRouteMatch && (classStartIdx < 0 || classRouteMatch.index < classStartIdx)
+    ? classRouteMatch[1]
+    : '';
+  if (classPrefix && controllerSlug) {
+    classPrefix = classPrefix.replace(/\[controller\]/gi, controllerSlug);
+  }
+
+  const classAuthMatch = classStartIdx > 0
+    ? content.slice(Math.max(0, classStartIdx - 240), classStartIdx).match(/\[Authorize(?:\([^)]*\))?\]/g) || []
+    : [];
+
+  const httpAttrRe = /\[Http(Get|Post|Put|Patch|Delete)(?:\s*\(\s*(?:["']([^"']*)["'])?\s*\))?\]/g;
+  let m;
+  while ((m = httpAttrRe.exec(content))) {
+    if (classStartIdx >= 0 && m.index < classStartIdx) continue;
+    const method = m[1].toLowerCase();
+    const subPath = m[2] || '';
+    const windowText = content.slice(Math.max(0, m.index - 220), Math.min(content.length, m.index + 260));
+    const localAuth = windowText.match(/\[Authorize(?:\([^)]*\))?\]/g) || [];
+    const authAnnotations = [...new Set([...localAuth, ...classAuthMatch])];
+    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 240);
+    const fnMatch = /\b(?:public|private|protected|internal)\s+(?:async\s+)?(?:[\w<>, ?\[\]]+\s+)?([a-zA-Z_]\w*)\s*\(/.exec(after);
+    routes.push({
+      framework: 'aspnet',
+      method,
+      path: joinRoutePaths(classPrefix, subPath),
+      operationId: fnMatch ? fnMatch[1] : null,
+      authAnnotations,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+  return routes;
+}
+
+function extractPhpRoutes(content, relFile) {
+  const routes = [];
+
+  // Laravel Route::get/post/put/patch/delete(...)
+  const prefixMatch = /Route::prefix\s*\(\s*['"]([^'"]+)['"]\s*\)/.exec(content);
+  const groupPrefix = prefixMatch ? prefixMatch[1] : '';
+  const laravelRe = /Route::(get|post|put|patch|delete)\s*\(\s*['"]([^'"]+)['"]([^;\n]*)/gi;
+  let m;
+  while ((m = laravelRe.exec(content))) {
+    const method = m[1].toLowerCase();
+    const subPath = m[2];
+    const rest = m[3] || '';
+    const authAnnotations = [];
+    const mwMatches = rest.match(/(?:middleware|can)\s*\([^)]+\)/g) || [];
+    for (const mw of mwMatches) authAnnotations.push(mw.trim());
+    if (authAnnotations.length === 0 && /middleware\s*\([^)]*auth/i.test(content.slice(Math.max(0, m.index - 220), m.index))) {
+      authAnnotations.push('group middleware(auth)');
+    }
+    const actionMatch = /['"]([a-zA-Z0-9_]+)['"]\s*\]/.exec(rest) || /@([a-zA-Z0-9_]+)/.exec(rest);
+    routes.push({
+      framework: 'laravel',
+      method,
+      path: joinRoutePaths(groupPrefix, subPath),
+      operationId: actionMatch ? actionMatch[1] : null,
+      authAnnotations,
+      source: `${relFile}:${lineNumberAt(content, m.index)}`,
+    });
+  }
+
+  // Symfony / PHP 8 #[Route('/path', methods: ['POST'])]
+  const symRe = /#\[Route\s*\(\s*['"]([^'"]+)['"]([^)]*)\)\]/g;
+  while ((m = symRe.exec(content))) {
+    const routePath = m[1];
+    const rest = m[2] || '';
+    const methodsMatch = /methods\s*:\s*\[([^\]]+)\]/i.exec(rest);
+    const methods = methodsMatch
+      ? [...methodsMatch[1].matchAll(/['"](GET|POST|PUT|PATCH|DELETE)['"]/gi)].map((x) => x[1].toLowerCase())
+      : ['get'];
+    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 220);
+    const fnMatch = /function\s+([a-zA-Z_]\w*)\s*\(/.exec(after);
+    const authAnnotations = (content.slice(Math.max(0, m.index - 180), m.index + 180).match(/#\[IsGranted\([^)]+\)\]/g) || []);
+    for (const method of methods) {
+      routes.push({
+        framework: 'symfony',
+        method,
+        path: joinRoutePaths('', routePath),
+        operationId: fnMatch ? fnMatch[1] : null,
+        authAnnotations,
+        source: `${relFile}:${lineNumberAt(content, m.index)}`,
+      });
+    }
+  }
+  return routes;
+}
+
 function walkSourceFiles(dir, rootDir, acc = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue;
@@ -241,6 +339,10 @@ export function scanRoutesDirectory(targetDir) {
       rawRoutes.push(...extractFastApiRoutes(content, rel));
     } else if (ext === '.go') {
       rawRoutes.push(...extractGoRoutes(content, rel));
+    } else if (ext === '.cs') {
+      rawRoutes.push(...extractAspNetRoutes(content, rel));
+    } else if (ext === '.php') {
+      rawRoutes.push(...extractPhpRoutes(content, rel));
     }
   }
 

@@ -31,7 +31,7 @@
 
 1. **Audit before coding** — Scan existing APIs/OpenAPI/controllers, classify permission & risk tiers (`L0`–`L3`), flag operations requiring Human-in-the-Loop (HITL) confirmation, estimate effort, and **stop for human sign-off**.
 2. **Standardize MCP Tools** — Consolidate noisy CRUD endpoints into coarse-grained, LLM-safe MCP tools with strict JSON Schema, output truncation/token budgets, idempotency, and self-recoverable errors.
-3. **Generate Non-Invasive Adapter Classes** — Wrap existing business APIs in a clean intermediate adapter layer with **On-Behalf-Of (OBO) user token passthrough**, RBAC & data-scope verification, PII redaction, server-side confirmation token enforcement, and audit logging. Ships templates for **TypeScript, Java (Spring Boot), Python (FastAPI/FastMCP), and Go (Gin)**.
+3. **Generate Non-Invasive Adapter Classes** — Wrap existing business APIs in a clean intermediate adapter layer with **On-Behalf-Of (OBO) user token passthrough**, RBAC & data-scope verification, PII redaction, server-side confirmation token enforcement, and audit logging. Ships templates for **TypeScript, Java (Spring Boot), Python (FastAPI/FastMCP), Go (Gin), C# (ASP.NET Core), and PHP (Laravel)**.
 4. **Build a Native-Style AI Chat Workbench** — Extract your existing app's design tokens and component library (Ant Design, Element Plus, shadcn/ui, Tailwind, custom CSS variables) so the embedded AI chat drawer/page, tool execution cards, and confirmation dialogs match your system's exact visual identity.
 
 ---
@@ -54,8 +54,8 @@ The methodology and governance protocol are **100% stack-agnostic**, while shipp
 
 | Dimension | Built-in Turnkey Support | Stack-Agnostic Extension |
 | :--- | :--- | :--- |
-| **Backend Adapter Templates** | **TypeScript / Node.js** (NestJS, Express, Next.js, MCP SDK), **Java** (Spring Boot, Spring AI), **Python** (FastAPI, FastMCP), **Go** (Gin, Hertz, `net/http`) | Any backend language (**C#/.NET**, **PHP/Laravel**, **Ruby on Rails**, **Kotlin**, **Rust**) following the exact 8-stage contract |
-| **API Discovery Scanners (Zero-Dep)** | `scan-openapi.mjs` (OpenAPI 3.x / Swagger 2.x JSON) · `scan-routes.mjs` (static source scan for **Spring Boot Java/Kotlin**, **Express/NestJS JS/TS**, **FastAPI Python**, **Gin/Echo Go**) | Manual/agent inspection for GraphQL, gRPC/Protobuf, Dubbo, or custom MVC routers |
+| **Backend Adapter Templates** | **TypeScript / Node.js** (NestJS, Express, Next.js, MCP SDK), **Java** (Spring Boot, Spring AI), **Python** (FastAPI, FastMCP), **Go** (Gin, Hertz, `net/http`), **C#** (ASP.NET Core / .NET 8+), **PHP** (Laravel / Symfony / ThinkPHP) | Any other backend language (**Ruby on Rails**, **Kotlin**, **Rust**, **Elixir**) following the exact 8-stage contract |
+| **API Discovery Scanners (Zero-Dep)** | `scan-openapi.mjs` (OpenAPI 3.x / Swagger 2.x JSON) · `scan-routes.mjs` (static source scan for **Spring Boot Java/Kotlin**, **Express/NestJS JS/TS**, **FastAPI Python**, **Gin/Echo Go**, **ASP.NET Core C#**, **Laravel/Symfony PHP**) | Manual/agent inspection for GraphQL, gRPC/Protobuf, Dubbo, or custom MVC routers |
 | **Frontend & UI Systems** | **React** (Ant Design, shadcn/ui, MUI, Arco, Tailwind), **Vue 2/3** (Element Plus, Arco, Naive UI, Ant Design Vue), **Angular** (NG-ZORRO), **Svelte**, custom CSS variables | Any web frontend via the Design Token Extraction Checklist |
 | **Protocols & LLM Gateways** | **MCP** (Streamable HTTP / stdio), **AG-UI / SSE**, **OpenAI / Azure**, **Anthropic**, **Gemini**, **DeepSeek**, **Qwen**, private OpenAI-compatible gateways (**vLLM**, **Ollama**, **LiteLLM**, **OneAPI**) | Automatic `strict` schema stripping & HTTP 400 `thinking`/`web_search` fallback without weakening security |
 | **Compatible AI Coding Agents** | **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **GitHub Copilot**, **Cindy**, **OpenCode**, **WorkBuddy / Tencent SkillHub**, **Claude.ai Custom Skills**, **ClawHub** | Standard `SKILL.md` format (`skills.sh` compatible) |
@@ -135,7 +135,7 @@ flowchart LR
 | **`uyo-legacy-to-ai`** | **Master Orchestrator** — runs the full 4-phase transformation with mandatory human confirmation gates | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-to-ai` |
 | **`uyo-legacy-ai-audit`** | Read-only API inventory, `L0`–`L3` risk & HITL classification, internal permission checklist, effort estimation + OpenAPI scanner script | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-ai-audit` |
 | **`uyo-mcp-tool-standard`** | Business MCP tool naming, coarse-grained aggregation, Schema/pagination/truncation rules, structured error contract + manifest validator | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-mcp-tool-standard` |
-| **`uyo-legacy-api-adapter`** | Non-invasive intermediate Adapter classes with OBO user auth, RBAC/scope checks, PII redaction, server-side HITL confirmation tokens (`TS / Java / Python / Go`) | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-api-adapter` |
+| **`uyo-legacy-api-adapter`** | Non-invasive intermediate Adapter classes with OBO user auth, RBAC/scope checks, PII redaction, server-side HITL & dual-approval tokens (`TS / Java / Python / Go / C# / PHP`) | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-api-adapter` |
 | **`uyo-native-ai-workbench`** | Design-token extraction + mandatory UI Style Preview Gate (`H1–H3` homepage & `B1–B3` floating page-ref presets) + AI dialog (model/thinking/web-search) & admin Model Provider Config page | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-native-ai-workbench` |
 
 ---
@@ -184,7 +184,7 @@ Requires Node.js >= 18 (zero external dependencies):
 # Scan an OpenAPI/Swagger JSON file and output a draft L0-L3 risk & effort table
 node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs examples/order-system/openapi.sample.json
 
-# Or statically scan backend source routes when no OpenAPI/Swagger exists (Spring / NestJS / Express / FastAPI / Gin)
+# Or statically scan backend source routes when no OpenAPI/Swagger exists (Spring / NestJS / Express / FastAPI / Gin / ASP.NET / Laravel)
 node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <path-to-legacy-backend-src>
 
 # Validate a generated tool & adapter manifest against security/HITL/permission policies
@@ -229,7 +229,7 @@ uyo-legacy-to-ai-skills/
 │   ├── uyo-legacy-to-ai/          # Master orchestrator (Greenfield & Brownfield modes)
 │   ├── uyo-legacy-ai-audit/       # Read-only audit + scan-openapi.mjs & scan-routes.mjs
 │   ├── uyo-mcp-tool-standard/     # MCP tool standard + validate-manifest.mjs
-│   ├── uyo-legacy-api-adapter/    # 8-stage Adapter + TS/Java/Python/Go templates + eval-cases.sample.json
+│   ├── uyo-legacy-api-adapter/    # 8-stage Adapter + TS/Java/Python/Go/C#/PHP templates + eval-cases.sample.json
 │   └── uyo-native-ai-workbench/   # Native UI workbench (H1-H3 / B1-B3 / HITL & Async cards / Provider config)
 ├── docs/
 │   └── assets/                # Brand mark, creative hero banner & preview screenshots

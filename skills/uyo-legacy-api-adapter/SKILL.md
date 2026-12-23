@@ -3,9 +3,9 @@ name: uyo-legacy-api-adapter
 version: 1.0.0
 display_name: 非侵入式存量接口中间适配层（uyo）
 display_name_en: Non-Invasive Legacy API Adapter Layer (uyo)
-description: Generates a non-invasive intermediate Adapter/Facade layer (by uyo) that bridges existing business APIs/services to standardized MCP tools. Enforces On-Behalf-Of (OBO) user identity passthrough, internal RBAC and data-scope verification, input validation, PII redaction, response truncation, server-side HITL confirmation token verification, idempotency, and audit logging. Ships reference templates for TypeScript/Node, Java Spring Boot, Python FastAPI/FastMCP, and Go Gin. Use when implementing an intermediate adapter class for legacy endpoints (中间适配类、适配已有业务接口、权限透传、敏感字段脱敏、人工确认凭证校验).
-description_zh: 非侵入式传统业务接口中间适配层 Skill。统一收口 OBO 当前登录用户身份透传、RBAC 与行级数据范围校验、敏感字段脱敏、响应截断、L2/L3 服务端单次 confirmationToken 校验与全量审计日志，内置 TypeScript/Java/Python/Go 参考模板。
-description_en: Generates a non-invasive 8-stage intermediate Adapter layer bridging legacy business APIs to MCP tools with OBO user auth, RBAC checks, PII redaction, server-side HITL confirmation tokens, and audit logging (TS/Java/Python/Go templates).
+description: Generates a non-invasive intermediate Adapter/Facade layer (by uyo) that bridges existing business APIs/services to standardized MCP tools. Enforces On-Behalf-Of (OBO) user identity passthrough, internal RBAC and data-scope verification, input validation, PII redaction, response truncation, server-side HITL confirmation token verification, idempotency, and audit logging. Ships reference templates for TypeScript/Node, Java Spring Boot, Python FastAPI/FastMCP, Go Gin, C# ASP.NET Core, and PHP Laravel. Use when implementing an intermediate adapter class for legacy endpoints (中间适配类、适配已有业务接口、权限透传、敏感字段脱敏、人工确认凭证校验).
+description_zh: 非侵入式传统业务接口中间适配层 Skill。统一收口 OBO 当前登录用户身份透传、RBAC 与行级数据范围校验、敏感字段脱敏、响应截断、L2/L3 服务端单次 confirmationToken 与双人审批校验及全量审计日志，内置 TypeScript/Java/Python/Go/C#/PHP 六套参考模板。
+description_en: Generates a non-invasive 8-stage intermediate Adapter layer bridging legacy business APIs to MCP tools with OBO user auth, RBAC checks, PII redaction, server-side HITL & dual-approval tokens, and audit logging (TS/Java/Python/Go/C#/PHP templates).
 author: uyo
 examples_zh:
   - "基于确认后的 tool-manifest.json 为 Spring Boot 订单服务生成非侵入式中间适配类和单元测试"
@@ -50,12 +50,14 @@ Every Adapter method MUST execute these 8 stages in strict order:
 
 ## Language Reference Templates & Regression Eval Baseline
 
-Pick the template matching the target repository's backend stack (or mirror the exact 8-stage contract if using another language like C#/.NET, PHP/Laravel, or Ruby):
+Pick the template matching the target repository's backend stack (or mirror the exact 8-stage contract if using another language like Ruby on Rails, Kotlin, or Rust):
 
 - **TypeScript / Node (NestJS / Express / Next.js / MCP SDK)**: `templates/typescript-adapter.ts`
 - **Java (Spring Boot / Spring AI)**: `templates/java-spring-adapter.java`
 - **Python (FastAPI / FastMCP)**: `templates/python-fastmcp-adapter.py`
 - **Go (Gin / Hertz / standard `net/http`)**: `templates/go-gin-adapter.go`
+- **C# (ASP.NET Core / .NET 8+)**: `templates/csharp-aspnet-adapter.cs`
+- **PHP (Laravel / Symfony / ThinkPHP)**: `templates/php-laravel-adapter.php`
 - **Security & Governance Eval Baseline**: `templates/eval-cases.sample.json` (10 stack-agnostic regression test cases)
 
 ## OpenAI-Compatible & Private Model Gateway Resilience

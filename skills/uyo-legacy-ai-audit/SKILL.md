@@ -38,7 +38,7 @@ Perform a **strictly read-only** audit of an existing business system to produce
   node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs <path-to-openapi.json> --format markdown
   ```
   (Use `--format json` if you want structured output to merge with controller-level auth annotations.)
-- If no OpenAPI spec exists, run the bundled zero-dependency read-only static route scanner first (supports Spring Boot, Express/NestJS, FastAPI, and Go Gin as a best-effort heuristic draft):
+- If no OpenAPI spec exists, run the bundled zero-dependency read-only static route scanner first (supports Spring Boot, Express/NestJS, FastAPI, Go Gin, ASP.NET Core, and Laravel/Symfony as a best-effort heuristic draft):
   ```bash
   node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <path-to-backend-src> --format markdown
   ```

@@ -1,0 +1,330 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Example.Ai.Adapter;
+
+/// <summary>
+/// Reference non-invasive intermediate Adapter for ASP.NET Core (.NET 8+) MCP tools.
+/// Enforces OBO auth, RBAC, recursive canonical SHA-256 argsHash, summaryFields + PII redaction,
+/// L2 single-use confirmation tokens, L3 independent dual approval (approverId != requesterId),
+/// sanitized upstream errors, and structured audit logging.
+/// </summary>
+public enum RiskTier { L0, L1, L2, L3 }
+
+public sealed record CallerContext(
+    string UserId,
+    string TenantId,
+    string? DepartmentId,
+    IReadOnlySet<string> Permissions,
+    string OboToken,
+    string TraceId,
+    string? ConversationId = null
+);
+
+public sealed record ConfirmationRequest(
+    string ConfirmationToken,
+    DateTimeOffset ExpiresAt,
+    string Title,
+    IDictionary<string, object?> Summary,
+    bool DualApprovalRequired = false
+);
+
+public sealed record ToolError(
+    string Code,
+    string Message,
+    bool Retryable,
+    string? SuggestedAction = null,
+    ConfirmationRequest? ConfirmationRequest = null
+);
+
+public sealed record ToolResult<T>(bool Ok, T? Data = default, bool Truncated = false, ToolError? Error = null)
+{
+    public static ToolResult<T> Success(T data, bool truncated = false) => new(true, data, truncated, null);
+    public static ToolResult<T> Failure(ToolError error) => new(false, default, false, error);
+}
+
+public interface IConfirmationTokenStore
+{
+    Task<(string Token, DateTimeOffset ExpiresAt)> IssueAsync(
+        string requesterId,
+        string toolName,
+        string argsHash,
+        TimeSpan ttl,
+        bool dualApprovalRequired,
+        CancellationToken ct = default);
+
+    /// <summary>Atomic L2 single-user verify and consume.</summary>
+    Task<bool> ConsumeAsync(
+        string token,
+        string requesterId,
+        string toolName,
+        string argsHash,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Atomic L3 dual-approval verify and consume.
+    /// Store MUST verify an independent server-side approval record where
+    /// approvedBy != requesterId (never trust LLM-supplied approverId).
+    /// </summary>
+    Task<bool> ConsumeDualApprovalAsync(
+        string token,
+        string requesterId,
+        string toolName,
+        string argsHash,
+        CancellationToken ct = default);
+}
+
+public interface IAuditLogger
+{
+    Task RecordAsync(IDictionary<string, object?> entry, CancellationToken ct = default);
+}
+
+public sealed record ToolSpec<T>(
+    string ToolName,
+    RiskTier RiskTier,
+    IReadOnlyList<string> RequiredPermissions,
+    string ConfirmationTitle,
+    IReadOnlyList<string> SummaryFields,
+    IReadOnlySet<string> PiiFields,
+    Func<IDictionary<string, object?>, CallerContext, CancellationToken, Task<T>> ExecuteLegacy
+);
+
+public sealed class LegacyApiAdapter
+{
+    private static readonly HashSet<string> ControlKeys = new(StringComparer.Ordinal)
+    {
+        "confirmationToken",
+        "approvalRequestId"
+    };
+
+    private readonly IConfirmationTokenStore _confirmationStore;
+    private readonly IAuditLogger _auditLogger;
+
+    public LegacyApiAdapter(IConfirmationTokenStore confirmationStore, IAuditLogger auditLogger)
+    {
+        _confirmationStore = confirmationStore;
+        _auditLogger = auditLogger;
+    }
+
+    public async Task<ToolResult<T>> InvokeAsync<T>(
+        ToolSpec<T> spec,
+        IDictionary<string, object?>? rawArgs,
+        CallerContext? caller,
+        CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var safeRawArgs = rawArgs ?? new Dictionary<string, object?>();
+        var businessArgs = StripControlArgs(safeRawArgs);
+        var argsHash = CanonicalArgsHash(businessArgs);
+        var status = "error";
+
+        try
+        {
+            if (caller is null || string.IsNullOrWhiteSpace(caller.UserId) || string.IsNullOrWhiteSpace(caller.OboToken))
+            {
+                status = "denied";
+                return ToolResult<T>.Failure(new ToolError(
+                    "PERMISSION_DENIED", "Authenticated OBO user context is required.", false));
+            }
+
+            foreach (var perm in spec.RequiredPermissions)
+            {
+                if (!caller.Permissions.Contains(perm))
+                {
+                    status = "denied";
+                    return ToolResult<T>.Failure(new ToolError(
+                        "PERMISSION_DENIED", $"Missing required permission: {perm}", false));
+                }
+            }
+
+            if (spec.RiskTier is RiskTier.L2 or RiskTier.L3)
+            {
+                var dualRequired = spec.RiskTier == RiskTier.L3;
+                safeRawArgs.TryGetValue("confirmationToken", out var tokenObj);
+                var token = tokenObj as string;
+
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    var (issuedToken, expiresAt) = await _confirmationStore.IssueAsync(
+                        caller.UserId, spec.ToolName, argsHash, TimeSpan.FromMinutes(5), dualRequired, ct);
+                    var summary = BuildSafeSummary(businessArgs, spec.SummaryFields, spec.PiiFields);
+                    status = "confirmation_required";
+                    var msg = dualRequired
+                        ? "Dual approval by a different authorized reviewer is required before executing this high-risk action."
+                        : "Explicit user confirmation is required before modifying business state.";
+                    var hint = dualRequired
+                        ? "Route this confirmationToken to an independent approver (approverId != requesterId) before retrying."
+                        : "Render the confirmation card and retry with confirmationToken after approval.";
+
+                    return ToolResult<T>.Failure(new ToolError(
+                        "CONFIRMATION_REQUIRED",
+                        msg,
+                        false,
+                        hint,
+                        new ConfirmationRequest(issuedToken, expiresAt, spec.ConfirmationTitle, summary, dualRequired)));
+                }
+
+                var consumed = dualRequired
+                    ? await _confirmationStore.ConsumeDualApprovalAsync(token, caller.UserId, spec.ToolName, argsHash, ct)
+                    : await _confirmationStore.ConsumeAsync(token, caller.UserId, spec.ToolName, argsHash, ct);
+
+                if (!consumed)
+                {
+                    status = "denied";
+                    var msg = dualRequired
+                        ? "Dual-approval token is invalid, expired, self-approved, or mismatched."
+                        : "Confirmation token is invalid, expired, or does not match arguments.";
+                    return ToolResult<T>.Failure(new ToolError("PERMISSION_DENIED", msg, false));
+                }
+            }
+
+            var data = await spec.ExecuteLegacy(businessArgs, caller, ct);
+            var safeData = (T)RedactPii(data, spec.PiiFields)!;
+            status = "ok";
+            return ToolResult<T>.Success(safeData, false);
+        }
+        catch (Exception)
+        {
+            status = "error";
+            // Log full exception server-side with caller.TraceId; never leak raw SQL/stack traces to the LLM.
+            return ToolResult<T>.Failure(new ToolError(
+                "UPSTREAM_ERROR",
+                "Upstream business service failed. Check server audit logs using traceId.",
+                true));
+        }
+        finally
+        {
+            if (caller is not null && !string.IsNullOrWhiteSpace(caller.UserId))
+            {
+                await _auditLogger.RecordAsync(new Dictionary<string, object?>
+                {
+                    ["traceId"] = caller.TraceId,
+                    ["conversationId"] = caller.ConversationId,
+                    ["userId"] = caller.UserId,
+                    ["tenantId"] = caller.TenantId,
+                    ["toolName"] = spec.ToolName,
+                    ["riskTier"] = spec.RiskTier.ToString(),
+                    ["status"] = status,
+                    ["latencyMs"] = sw.ElapsedMilliseconds,
+                    ["argsHash"] = argsHash
+                }, ct);
+            }
+        }
+    }
+
+    private static IDictionary<string, object?> StripControlArgs(IDictionary<string, object?> rawArgs)
+    {
+        var copy = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var kv in rawArgs)
+        {
+            if (kv.Key is null || ControlKeys.Contains(kv.Key)) continue;
+            copy[kv.Key] = kv.Value;
+        }
+        return copy;
+    }
+
+    private static IDictionary<string, object?> BuildSafeSummary(
+        IDictionary<string, object?> businessArgs,
+        IReadOnlyList<string> summaryFields,
+        IReadOnlySet<string> piiFields)
+    {
+        var projected = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (summaryFields.Count > 0)
+        {
+            foreach (var field in summaryFields)
+            {
+                if (businessArgs.TryGetValue(field, out var val))
+                {
+                    projected[field] = val;
+                }
+            }
+        }
+        else
+        {
+            foreach (var kv in businessArgs)
+            {
+                projected[kv.Key] = kv.Value;
+            }
+        }
+        return (IDictionary<string, object?>)RedactPii(projected, piiFields)!;
+    }
+
+    private static object? RedactPii(object? value, IReadOnlySet<string> piiFields)
+    {
+        if (value is null || piiFields.Count == 0) return value;
+
+        if (value is IDictionary<string, object?> dict)
+        {
+            var copy = new Dictionary<string, object?>(dict.Count, StringComparer.Ordinal);
+            foreach (var kv in dict)
+            {
+                if (piiFields.Contains(kv.Key) && kv.Value is string s)
+                {
+                    copy[kv.Key] = MaskPii(s);
+                }
+                else
+                {
+                    copy[kv.Key] = RedactPii(kv.Value, piiFields);
+                }
+            }
+            return copy;
+        }
+
+        if (value is IList list)
+        {
+            var copy = new List<object?>(list.Count);
+            foreach (var item in list)
+            {
+                copy.Add(RedactPii(item, piiFields));
+            }
+            return copy;
+        }
+
+        return value;
+    }
+
+    private static string MaskPii(string raw) =>
+        raw.Length <= 4 ? "****" : $"{raw[..2]}****{raw[^2..]}";
+
+    /// <summary>Recursive deterministic canonical JSON + SHA-256 hashing.</summary>
+    public static string CanonicalArgsHash(IDictionary<string, object?> businessArgs)
+    {
+        var normalized = NormalizeForJson(businessArgs);
+        var json = JsonSerializer.Serialize(normalized);
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(json));
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    private static object? NormalizeForJson(object? value)
+    {
+        if (value is null) return null;
+        if (value is IDictionary<string, object?> dict)
+        {
+            var sorted = new SortedDictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var kv in dict)
+            {
+                if (kv.Key is null) continue;
+                sorted[kv.Key] = NormalizeForJson(kv.Value);
+            }
+            return sorted;
+        }
+        if (value is IEnumerable enumerable and not string)
+        {
+            var list = new List<object?>();
+            foreach (var item in enumerable)
+            {
+                list.Add(NormalizeForJson(item));
+            }
+            return list;
+        }
+        return value;
+    }
+}

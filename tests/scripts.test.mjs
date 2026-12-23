@@ -285,7 +285,7 @@ test('validate-manifest supports editable_draft_card and diff_confirm_card while
   assert.ok(badRes.errors.some((e) => e.includes('L3 high-risk tool MUST require hitl.mode = "dual_approval"')));
 });
 
-test('scan-routes statically detects Spring, Express/NestJS, FastAPI, and Go Gin routes without OpenAPI', () => {
+test('scan-routes statically detects Spring, Express/NestJS, FastAPI, Go Gin, ASP.NET Core, and Laravel routes without OpenAPI', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uyo-routes-test-'));
   try {
     fs.writeFileSync(
@@ -332,10 +332,35 @@ grp := r.Group("/api/v1/invoices")
 grp.POST("/batch-refund", authMiddleware, handleBatchRefund)
 `,
     );
+    fs.writeFileSync(
+      path.join(tmp, 'WarehousesController.cs'),
+      `
+[ApiController]
+[Route("api/v1/[controller]")]
+[Authorize(Policy = "WarehouseRead")]
+public class WarehousesController : ControllerBase {
+  [HttpGet("{id}")]
+  public Task<IActionResult> GetWarehouse(string id) => Task.FromResult<IActionResult>(Ok());
+
+  [Authorize(Roles = "Manager")]
+  [HttpPost("{id}/dispatch")]
+  public Task<IActionResult> DispatchOrder(string id) => Task.FromResult<IActionResult>(Ok());
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'api.php'),
+      `<?php
+Route::prefix('/api/v1/contracts')->middleware('auth:sanctum')->group(function () {
+    Route::get('/{id}', [ContractController::class, 'show'])->middleware('can:contract:read');
+    Route::delete('/{id}', [ContractController::class, 'destroy'])->middleware('can:contract:delete');
+});
+`,
+    );
 
     const result = scanRoutesDirectory(tmp);
     assert.equal(result.summary.mode, 'static-heuristic');
-    assert.equal(result.summary.totalEndpoints, 6);
+    assert.equal(result.summary.totalEndpoints, 10);
 
     const byKey = new Map(result.endpoints.map((ep) => [`${ep.method} ${ep.path}`, ep]));
     assert.equal(byKey.get('GET /api/v1/orders/{id}').riskTier, 'L1');
@@ -345,6 +370,10 @@ grp.POST("/batch-refund", authMiddleware, handleBatchRefund)
     assert.equal(byKey.get('GET /healthz').riskTier, 'EXCLUDE');
     assert.equal(byKey.get('GET /api/v1/dicts/statuses').riskTier, 'L0');
     assert.equal(byKey.get('POST /api/v1/invoices/batch-refund').riskTier, 'L3');
+    assert.equal(byKey.get('GET /api/v1/warehouses/{id}').riskTier, 'L1');
+    assert.equal(byKey.get('POST /api/v1/warehouses/{id}/dispatch').riskTier, 'L2');
+    assert.equal(byKey.get('GET /api/v1/contracts/{id}').riskTier, 'L1');
+    assert.equal(byKey.get('DELETE /api/v1/contracts/{id}').riskTier, 'L3');
 
     const md = formatStaticMarkdownReport(result);
     assert.match(md, /Best-Effort Heuristic/);
@@ -373,4 +402,14 @@ test('adapter templates and security eval baseline satisfy hardened governance c
   assert.match(goTpl, /ConsumeDualApproval/);
   assert.match(goTpl, /buildSafeSummary/);
   assert.doesNotMatch(goTpl, /Message:\s*err\.Error\(\)/);
+
+  const csTpl = fs.readFileSync(path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/csharp-aspnet-adapter.cs'), 'utf8');
+  assert.match(csTpl, /ConsumeDualApprovalAsync/);
+  assert.match(csTpl, /BuildSafeSummary/);
+  assert.match(csTpl, /CanonicalArgsHash/);
+
+  const phpTpl = fs.readFileSync(path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/php-laravel-adapter.php'), 'utf8');
+  assert.match(phpTpl, /consumeDualApproval/);
+  assert.match(phpTpl, /buildSafeSummary/);
+  assert.match(phpTpl, /canonicalArgsHash/);
 });

@@ -76,7 +76,7 @@ Load and follow `../uyo-mcp-tool-standard/SKILL.md`:
 
 Load and follow `../uyo-legacy-api-adapter/SKILL.md`:
 1. Re-confirm any unresolved internal permission or data-scope mapping from Gate 1 before writing adapters.
-2. Generate intermediate Adapter classes matching the detected backend stack (use templates under `../uyo-legacy-api-adapter/templates/` for TypeScript, Java Spring, Python FastAPI/FastMCP, Go Gin, or translate the exact contract to the host language).
+2. Generate intermediate Adapter classes matching the detected backend stack (use templates under `../uyo-legacy-api-adapter/templates/` for TypeScript, Java Spring, Python FastAPI/FastMCP, Go Gin, C# ASP.NET Core, PHP Laravel, or translate the exact contract to the host language).
 3. Wire OBO user context extraction, RBAC/scope checks, input validation, PII redaction, output truncation, server-side HITL confirmation token checks, and audit logging.
 4. Register the adapters as MCP tools (Streamable HTTP / stdio / MCP gateway as appropriate) and generate unit tests covering auth denial, HITL enforcement, and redaction.
 
