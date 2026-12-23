@@ -80,12 +80,13 @@ def build_safe_summary(
     pii_fields: frozenset[str],
     build_summary: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Fail-closed summary projection: never echoes raw business_args when summary_fields is empty."""
     if build_summary is not None:
         raw_summary = build_summary(business_args)
     elif summary_fields:
         raw_summary = {k: business_args[k] for k in summary_fields if k in business_args}
     else:
-        raw_summary = dict(business_args)
+        raw_summary = {}
     return redact_pii(raw_summary, pii_fields)
 
 
@@ -110,19 +111,24 @@ class LegacyApiAdapter:
         build_summary: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         started = time.monotonic()
-        business_args = strip_control_args(raw_args)
-        args_hash = canonical_args_hash(business_args)
-        editable_set = frozenset(editable_fields) if risk_tier == "L2" else frozenset()
-        verification_hash = (
-            canonical_args_hash({k: v for k, v in business_args.items() if k not in editable_set})
-            if editable_set
-            else args_hash
-        )
         is_mutation = risk_tier in ("L2", "L3")
         pii_set = frozenset(pii_fields)
+        args_hash = "unhashable"
+        locked_args_hash: str | None = None
+        confirmation_token_id: str | None = None
+        idempotency_key: str | None = None
         status = "error"
 
         try:
+            business_args = strip_control_args(raw_args)
+            args_hash = canonical_args_hash(business_args)
+            editable_set = frozenset(editable_fields) if risk_tier == "L2" else frozenset()
+            locked_args_hash = (
+                canonical_args_hash({k: v for k, v in business_args.items() if k not in editable_set})
+                if editable_set
+                else args_hash
+            )
+
             if not caller or not caller.user_id or not caller.obo_token:
                 status = "denied"
                 return {
@@ -134,6 +140,7 @@ class LegacyApiAdapter:
                     },
                 }
 
+            # Stage 2: RBAC (+ TODO(guard): wire row-level anti-IDOR tenant/dept ownership check per entity)
             missing = [p for p in required_permissions if p not in caller.permissions]
             if missing:
                 status = "denied"
@@ -146,17 +153,28 @@ class LegacyApiAdapter:
                     },
                 }
 
-            if risk_tier in ("L2", "L3"):
+            # TODO(guard): Stage 3 — validate business_args against JSON Schema (pageSize <= 50, enums, max lengths).
+
+            if is_mutation:
+                raw_idk = raw_args.get("idempotencyKey")
+                idempotency_key = (
+                    raw_idk.strip()
+                    if isinstance(raw_idk, str) and raw_idk.strip()
+                    else "idk_" + hashlib.sha256(f"{caller.user_id}:{tool_name}:{args_hash}".encode("utf-8")).hexdigest()[:24]
+                )
+                business_args["idempotencyKey"] = idempotency_key
+
                 dual_required = risk_tier == "L3"
                 token = raw_args.get("confirmationToken")
                 if not isinstance(token, str) or not token.strip():
                     issued_token, expires_at = await self._confirmation_store.issue(
                         user_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=verification_hash,
+                        args_hash=locked_args_hash,
                         ttl_seconds=300,
                         dual_approval_required=dual_required,
                     )
+                    confirmation_token_id = issued_token[:12]
                     status = "confirmation_required"
                     summary = build_safe_summary(business_args, summary_fields, pii_set, build_summary)
                     return {
@@ -185,19 +203,20 @@ class LegacyApiAdapter:
                         },
                     }
 
+                confirmation_token_id = token[:12]
                 if dual_required:
                     ok = await self._confirmation_store.consume_dual_approval(
                         token=token,
                         requester_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=verification_hash,
+                        args_hash=locked_args_hash,
                     )
                 else:
                     ok = await self._confirmation_store.consume(
                         token=token,
                         user_id=caller.user_id,
                         tool_name=tool_name,
-                        args_hash=verification_hash,
+                        args_hash=locked_args_hash,
                     )
                 if not ok:
                     status = "denied"
@@ -216,6 +235,7 @@ class LegacyApiAdapter:
 
             data = await execute_legacy(business_args, caller)
             safe_data = redact_pii(data, pii_set)
+            # TODO(guard): Stage 7 — enforce maxItems (<= 50) & maxBytes (<= 32768) output budget before returning.
             status = "ok"
             return {"ok": True, "data": safe_data}
         except Exception:
@@ -229,7 +249,7 @@ class LegacyApiAdapter:
             }
             if is_mutation:
                 err["suggestedAction"] = (
-                    "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+                    f"Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey={idempotency_key} first."
                 )
             return {"ok": False, "error": err}
         finally:
@@ -245,5 +265,8 @@ class LegacyApiAdapter:
                         "status": status,
                         "latencyMs": int((time.monotonic() - started) * 1000),
                         "argsHash": args_hash,
+                        "lockedArgsHash": locked_args_hash,
+                        "confirmationTokenId": confirmation_token_id,
+                        "idempotencyKey": idempotency_key,
                     }
                 )

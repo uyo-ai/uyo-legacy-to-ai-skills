@@ -62,7 +62,7 @@ public class LegacyApiAdapter {
     ConfirmationRequest issue(
         String requesterId,
         String toolName,
-        String argsHash,
+        String lockedArgsHash,
         Duration ttl,
         String title,
         Map<String, Object> summary,
@@ -70,16 +70,16 @@ public class LegacyApiAdapter {
     );
 
     /** Single-person L2 atomic verify & consume. */
-    boolean consume(String token, String requesterId, String toolName, String argsHash);
+    boolean consume(String token, String requesterId, String toolName, String lockedArgsHash);
 
     /**
      * L3 dual-approval atomic verify & consume.
      * MUST validate against a server-side approval record (never trust LLM-supplied approverId):
-     * - token matches requesterId, toolName, argsHash, is unexpired and unused
+     * - token matches requesterId, toolName, lockedArgsHash (full argsHash for L3), unexpired, unused
      * - approvedBy is non-blank AND !approvedBy.equals(requesterId)
      * - status == APPROVED
      */
-    boolean consumeDualApproval(String token, String requesterId, String toolName, String argsHash);
+    boolean consumeDualApproval(String token, String requesterId, String toolName, String lockedArgsHash);
   }
 
   public interface AuditLogger {
@@ -92,7 +92,10 @@ public class LegacyApiAdapter {
         RiskTier riskTier,
         String status,
         long latencyMs,
-        String argsHash
+        String argsHash,
+        String lockedArgsHash,
+        String confirmationTokenId,
+        String idempotencyKey
     );
   }
 
@@ -117,21 +120,26 @@ public class LegacyApiAdapter {
 
   public <T> ToolResult<T> invoke(ToolSpec<T> spec, Map<String, Object> rawArgs, CallerContext caller) {
     long start = System.currentTimeMillis();
-    Map<String, Object> safeRawArgs = rawArgs == null ? Collections.emptyMap() : rawArgs;
-    Map<String, Object> businessArgs = stripControlArgs(safeRawArgs);
-    String argsHash = canonicalArgsHash(businessArgs);
-    Set<String> editableSet = (spec.riskTier() == RiskTier.L2 && spec.editableFields() != null)
-        ? spec.editableFields()
-        : Collections.emptySet();
-    // For editable_draft_card / diff_confirm_card (L2 only), bind token to locked (non-editable) fields.
-    // L3 ALWAYS hashes full businessArgs and never allows editable downgrade.
-    String verificationHash = editableSet.isEmpty()
-        ? argsHash
-        : canonicalArgsHash(excludeKeys(businessArgs, editableSet));
     boolean isMutation = spec.riskTier() == RiskTier.L2 || spec.riskTier() == RiskTier.L3;
+    String argsHash = "unhashable";
+    String lockedArgsHash = null;
+    String confirmationTokenId = null;
+    String idempotencyKey = null;
     String status = "error";
 
     try {
+      Map<String, Object> safeRawArgs = rawArgs == null ? Collections.emptyMap() : rawArgs;
+      Map<String, Object> businessArgs = stripControlArgs(safeRawArgs);
+      argsHash = canonicalArgsHash(businessArgs);
+      Set<String> editableSet = (spec.riskTier() == RiskTier.L2 && spec.editableFields() != null)
+          ? spec.editableFields()
+          : Collections.emptySet();
+      // For editable_draft_card / diff_confirm_card (L2 only), bind token to locked (non-editable) fields.
+      // L3 ALWAYS hashes full businessArgs and never allows editable downgrade.
+      lockedArgsHash = editableSet.isEmpty()
+          ? argsHash
+          : canonicalArgsHash(excludeKeys(businessArgs, editableSet));
+
       if (caller == null || caller.userId() == null || caller.userId().isBlank()
           || caller.oboToken() == null || caller.oboToken().isBlank()) {
         status = "denied";
@@ -139,6 +147,7 @@ public class LegacyApiAdapter {
             "PERMISSION_DENIED", "Authenticated OBO user context is required.", false, null, null));
       }
 
+      // Stage 2: RBAC (+ TODO(guard): enforce row-level anti-IDOR ownership per entity)
       Set<String> callerPerms = caller.permissions() == null ? Collections.emptySet() : caller.permissions();
       for (String perm : spec.requiredPermissions()) {
         if (!callerPerms.contains(perm)) {
@@ -148,7 +157,15 @@ public class LegacyApiAdapter {
         }
       }
 
-      if (spec.riskTier() == RiskTier.L2 || spec.riskTier() == RiskTier.L3) {
+      // TODO(guard): Stage 3 — validate businessArgs against JSON Schema (pageSize <= 50, enums, max lengths).
+
+      if (isMutation) {
+        Object rawIdk = safeRawArgs.get("idempotencyKey");
+        idempotencyKey = (rawIdk instanceof String s && !s.isBlank())
+            ? s.trim()
+            : "idk_" + sha256Hex(caller.userId() + ":" + spec.toolName() + ":" + argsHash).substring(0, 24);
+        businessArgs.put("idempotencyKey", idempotencyKey);
+
         boolean dualRequired = spec.riskTier() == RiskTier.L3;
         Object tokenObj = safeRawArgs.get("confirmationToken");
         String token = tokenObj instanceof String s && !s.isBlank() ? s : null;
@@ -157,12 +174,14 @@ public class LegacyApiAdapter {
           ConfirmationRequest req = confirmationStore.issue(
               caller.userId(),
               spec.toolName(),
-              verificationHash,
+              lockedArgsHash,
               Duration.ofMinutes(5),
               spec.confirmationTitle(),
               summary,
               dualRequired
           );
+          confirmationTokenId = req.confirmationToken() != null && req.confirmationToken().length() > 12
+              ? req.confirmationToken().substring(0, 12) : req.confirmationToken();
           ConfirmationRequest enrichedReq = new ConfirmationRequest(
               req.confirmationToken(), req.expiresAt(), req.title(), req.summary(), dualRequired, editableSet);
           status = "confirmation_required";
@@ -175,9 +194,10 @@ public class LegacyApiAdapter {
           return ToolResult.failure(new ToolError("CONFIRMATION_REQUIRED", msg, false, hint, enrichedReq));
         }
 
+        confirmationTokenId = token.length() > 12 ? token.substring(0, 12) : token;
         boolean consumed = dualRequired
-            ? confirmationStore.consumeDualApproval(token, caller.userId(), spec.toolName(), verificationHash)
-            : confirmationStore.consume(token, caller.userId(), spec.toolName(), verificationHash);
+            ? confirmationStore.consumeDualApproval(token, caller.userId(), spec.toolName(), lockedArgsHash)
+            : confirmationStore.consume(token, caller.userId(), spec.toolName(), lockedArgsHash);
         if (!consumed) {
           status = "denied";
           String msg = dualRequired
@@ -191,6 +211,7 @@ public class LegacyApiAdapter {
       T result = spec.legacyInvoker().apply(businessArgs, caller);
       @SuppressWarnings("unchecked")
       T safeResult = (T) redactPii(result, spec.piiFields() == null ? Collections.emptySet() : spec.piiFields());
+      // TODO(guard): Stage 7 — enforce maxItems (<= 50) & maxBytes (<= 32768) output budget before returning.
       status = "ok";
       return ToolResult.success(safeResult, false);
     } catch (Exception ex) {
@@ -198,7 +219,7 @@ public class LegacyApiAdapter {
       // Log full exception server-side with caller.traceId(); never leak raw SQL/stack traces to the LLM.
       // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
       String suggestedAction = isMutation
-          ? "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+          ? "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey=" + idempotencyKey
           : "You may retry this read operation once or inspect audit logs with traceId.";
       return ToolResult.failure(new ToolError(
           "UPSTREAM_ERROR",
@@ -210,7 +231,8 @@ public class LegacyApiAdapter {
       if (caller != null && caller.userId() != null && auditLogger != null) {
         auditLogger.record(
             caller.traceId(), caller.conversationId(), caller.userId(), caller.tenantId(),
-            spec.toolName(), spec.riskTier(), status, System.currentTimeMillis() - start, argsHash);
+            spec.toolName(), spec.riskTier(), status, System.currentTimeMillis() - start,
+            argsHash, lockedArgsHash, confirmationTokenId, idempotencyKey);
       }
     }
   }
@@ -237,6 +259,7 @@ public class LegacyApiAdapter {
     return out;
   }
 
+  /** Fail-closed summary projection: never echoes raw businessArgs when summaryFields is empty. */
   @SuppressWarnings("unchecked")
   private static Map<String, Object> buildSafeSummary(
       Map<String, Object> businessArgs,
@@ -251,8 +274,6 @@ public class LegacyApiAdapter {
           projected.put(field, businessArgs.get(field));
         }
       }
-    } else {
-      projected.putAll(businessArgs);
     }
     return (Map<String, Object>) redactPii(projected, pii);
   }
@@ -295,13 +316,16 @@ public class LegacyApiAdapter {
    * Handles nested maps, lists, null values, and escapes strings safely without external dependencies.
    */
   public static String canonicalArgsHash(Map<String, Object> businessArgs) {
+    return sha256Hex(toCanonicalJson(businessArgs));
+  }
+
+  private static String sha256Hex(String input) {
     try {
-      String canonical = toCanonicalJson(businessArgs);
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
-      byte[] hash = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
+      byte[] hash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
       return HexFormat.of().formatHex(hash);
     } catch (Exception ex) {
-      throw new IllegalStateException("Failed to hash tool arguments", ex);
+      throw new IllegalStateException("Failed to compute SHA-256 hash", ex);
     }
   }
 

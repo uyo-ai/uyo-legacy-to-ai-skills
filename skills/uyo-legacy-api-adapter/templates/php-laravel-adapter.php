@@ -85,21 +85,26 @@ final class LegacyApiAdapter
     public function invoke(array $spec, array $rawArgs, ?CallerContext $caller): array
     {
         $startedAt = microtime(true);
-        $businessArgs = self::stripControlArgs($rawArgs);
-        $argsHash = self::canonicalArgsHash($businessArgs);
         $tier = $spec['riskTier'];
-        $editableFields = ($tier === 'L2' && !empty($spec['editableFields']))
-            ? array_values($spec['editableFields'])
-            : [];
-        $editableSet = array_flip($editableFields);
-        $verificationHash = $editableSet !== []
-            ? self::canonicalArgsHash(array_diff_key($businessArgs, $editableSet))
-            : $argsHash;
         $isMutation = ($tier === 'L2' || $tier === 'L3');
         $piiFields = array_flip($spec['piiFields'] ?? []);
+        $argsHash = 'unhashable';
+        $lockedArgsHash = null;
+        $confirmationTokenId = null;
+        $idempotencyKey = null;
         $status = 'error';
 
         try {
+            $businessArgs = self::stripControlArgs($rawArgs);
+            $argsHash = self::canonicalArgsHash($businessArgs);
+            $editableFields = ($tier === 'L2' && !empty($spec['editableFields']))
+                ? array_values($spec['editableFields'])
+                : [];
+            $editableSet = array_flip($editableFields);
+            $lockedArgsHash = $editableSet !== []
+                ? self::canonicalArgsHash(array_diff_key($businessArgs, $editableSet))
+                : $argsHash;
+
             if ($caller === null || $caller->userId === '' || $caller->oboToken === '') {
                 $status = 'denied';
                 return [
@@ -112,6 +117,7 @@ final class LegacyApiAdapter
                 ];
             }
 
+            // Stage 2: RBAC (+ TODO(guard): wire row-level anti-IDOR tenant/dept ownership check per entity)
             $callerPermSet = array_flip($caller->permissions);
             foreach ($spec['requiredPermissions'] as $perm) {
                 if (!isset($callerPermSet[$perm])) {
@@ -127,7 +133,17 @@ final class LegacyApiAdapter
                 }
             }
 
-            if ($tier === 'L2' || $tier === 'L3') {
+            // TODO(guard): Stage 3 — validate $businessArgs against JSON Schema (pageSize <= 50, enums, max lengths).
+
+            if ($isMutation) {
+                $rawIdk = isset($rawArgs['idempotencyKey']) && is_string($rawArgs['idempotencyKey'])
+                    ? trim($rawArgs['idempotencyKey'])
+                    : '';
+                $idempotencyKey = $rawIdk !== ''
+                    ? $rawIdk
+                    : 'idk_' . substr(hash('sha256', "{$caller->userId}:{$spec['toolName']}:{$argsHash}"), 0, 24);
+                $businessArgs['idempotencyKey'] = $idempotencyKey;
+
                 $dualRequired = ($tier === 'L3');
                 $token = isset($rawArgs['confirmationToken']) && is_string($rawArgs['confirmationToken'])
                     ? trim($rawArgs['confirmationToken'])
@@ -137,10 +153,11 @@ final class LegacyApiAdapter
                     $issued = $this->confirmationStore->issue(
                         $caller->userId,
                         $spec['toolName'],
-                        $verificationHash,
+                        $lockedArgsHash,
                         300,
                         $dualRequired,
                     );
+                    $confirmationTokenId = substr($issued['token'], 0, 12);
                     $summary = self::buildSafeSummary(
                         $businessArgs,
                         $spec['summaryFields'] ?? [],
@@ -175,9 +192,10 @@ final class LegacyApiAdapter
                     ];
                 }
 
+                $confirmationTokenId = substr($token, 0, 12);
                 $consumed = $dualRequired
-                    ? $this->confirmationStore->consumeDualApproval($token, $caller->userId, $spec['toolName'], $verificationHash)
-                    : $this->confirmationStore->consume($token, $caller->userId, $spec['toolName'], $verificationHash);
+                    ? $this->confirmationStore->consumeDualApproval($token, $caller->userId, $spec['toolName'], $lockedArgsHash)
+                    : $this->confirmationStore->consume($token, $caller->userId, $spec['toolName'], $lockedArgsHash);
 
                 if (!$consumed) {
                     $status = 'denied';
@@ -196,6 +214,7 @@ final class LegacyApiAdapter
 
             $data = ($spec['executeLegacy'])($businessArgs, $caller);
             $safeData = self::redactPii($data, $piiFields);
+            // TODO(guard): Stage 7 — enforce maxItems (<= 50) & maxBytes (<= 32768) output budget before returning.
             $status = 'ok';
 
             return ['ok' => true, 'data' => $safeData];
@@ -209,7 +228,7 @@ final class LegacyApiAdapter
                 'retryable' => !$isMutation,
             ];
             if ($isMutation) {
-                $error['suggestedAction'] = 'Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first.';
+                $error['suggestedAction'] = "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey={$idempotencyKey} first.";
             }
             return ['ok' => false, 'error' => $error];
         } finally {
@@ -224,6 +243,9 @@ final class LegacyApiAdapter
                     'status' => $status,
                     'latencyMs' => (int) round((microtime(true) - $startedAt) * 1000),
                     'argsHash' => $argsHash,
+                    'lockedArgsHash' => $lockedArgsHash,
+                    'confirmationTokenId' => $confirmationTokenId,
+                    'idempotencyKey' => $idempotencyKey,
                 ]);
             }
         }
@@ -246,6 +268,8 @@ final class LegacyApiAdapter
     }
 
     /**
+     * Fail-closed summary projection: never echoes raw businessArgs when summaryFields is empty.
+     *
      * @param array<string, mixed> $businessArgs
      * @param list<string> $summaryFields
      * @param array<string, int> $piiFieldSet
@@ -254,14 +278,10 @@ final class LegacyApiAdapter
     private static function buildSafeSummary(array $businessArgs, array $summaryFields, array $piiFieldSet): array
     {
         $projected = [];
-        if ($summaryFields !== []) {
-            foreach ($summaryFields as $field) {
-                if (array_key_exists($field, $businessArgs)) {
-                    $projected[$field] = $businessArgs[$field];
-                }
+        foreach ($summaryFields as $field) {
+            if (array_key_exists($field, $businessArgs)) {
+                $projected[$field] = $businessArgs[$field];
             }
-        } else {
-            $projected = $businessArgs;
         }
         /** @var array<string, mixed> $redacted */
         $redacted = self::redactPii($projected, $piiFieldSet);

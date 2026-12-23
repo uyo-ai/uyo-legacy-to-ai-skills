@@ -42,7 +42,7 @@ export interface ConfirmationStore {
   issue(record: {
     userId: string;
     toolName: string;
-    argsHash: string;
+    lockedArgsHash: string;
     ttlSeconds: number;
     dualApprovalRequired?: boolean;
   }): Promise<{ token: string; expiresAt: string }>;
@@ -50,7 +50,7 @@ export interface ConfirmationStore {
     token: string;
     userId: string;
     toolName: string;
-    argsHash: string;
+    lockedArgsHash: string;
   }): Promise<boolean>;
   /**
    * L3 dual-approval atomic consume.
@@ -61,8 +61,102 @@ export interface ConfirmationStore {
     token: string;
     requesterId: string;
     toolName: string;
-    argsHash: string;
+    lockedArgsHash: string;
   }): Promise<boolean>;
+}
+
+/**
+ * Reference atomic in-memory ConfirmationStore (single-node dev & unit tests).
+ * For multi-instance production deployments, replace with Redis compare-and-delete (Lua) or DB row lock.
+ */
+export class InMemoryConfirmationStore implements ConfirmationStore {
+  private readonly records = new Map<
+    string,
+    {
+      requesterId: string;
+      toolName: string;
+      lockedArgsHash: string;
+      dualApprovalRequired: boolean;
+      approverId?: string;
+      approved: boolean;
+      expiresAtMs: number;
+    }
+  >();
+
+  async issue(record: {
+    userId: string;
+    toolName: string;
+    lockedArgsHash: string;
+    ttlSeconds: number;
+    dualApprovalRequired?: boolean;
+  }): Promise<{ token: string; expiresAt: string }> {
+    const token = `ctok_${crypto.randomBytes(16).toString('hex')}`;
+    const expiresAtMs = Date.now() + record.ttlSeconds * 1000;
+    this.records.set(token, {
+      requesterId: record.userId,
+      toolName: record.toolName,
+      lockedArgsHash: record.lockedArgsHash,
+      dualApprovalRequired: Boolean(record.dualApprovalRequired),
+      approved: false,
+      expiresAtMs,
+    });
+    return { token, expiresAt: new Date(expiresAtMs).toISOString() };
+  }
+
+  /** Out-of-band server-side approval by a second authenticated reviewer (approverId !== requesterId). */
+  approveL3(token: string, approverId: string): boolean {
+    const rec = this.records.get(token);
+    if (!rec || !rec.dualApprovalRequired || !approverId || rec.requesterId === approverId) {
+      return false;
+    }
+    rec.approverId = approverId;
+    rec.approved = true;
+    return true;
+  }
+
+  async consume(input: {
+    token: string;
+    userId: string;
+    toolName: string;
+    lockedArgsHash: string;
+  }): Promise<boolean> {
+    const rec = this.records.get(input.token);
+    if (
+      !rec ||
+      rec.dualApprovalRequired ||
+      rec.expiresAtMs < Date.now() ||
+      rec.requesterId !== input.userId ||
+      rec.toolName !== input.toolName ||
+      rec.lockedArgsHash !== input.lockedArgsHash
+    ) {
+      return false;
+    }
+    // Atomic single-use delete
+    return this.records.delete(input.token);
+  }
+
+  async consumeDualApproval(input: {
+    token: string;
+    requesterId: string;
+    toolName: string;
+    lockedArgsHash: string;
+  }): Promise<boolean> {
+    const rec = this.records.get(input.token);
+    if (
+      !rec ||
+      !rec.dualApprovalRequired ||
+      rec.expiresAtMs < Date.now() ||
+      rec.requesterId !== input.requesterId ||
+      rec.toolName !== input.toolName ||
+      rec.lockedArgsHash !== input.lockedArgsHash ||
+      !rec.approved ||
+      !rec.approverId ||
+      rec.approverId === input.requesterId
+    ) {
+      return false;
+    }
+    return this.records.delete(input.token);
+  }
 }
 
 export interface AuditLogger {
@@ -76,6 +170,9 @@ export interface AuditLogger {
     status: 'ok' | 'confirmation_required' | 'denied' | 'error';
     latencyMs: number;
     argsHash: string;
+    lockedArgsHash?: string;
+    confirmationTokenId?: string;
+    idempotencyKey?: string;
   }): Promise<void>;
 }
 
@@ -83,6 +180,7 @@ export interface AdapterToolConfig<TArgs extends Record<string, unknown>, TResul
   toolName: string;
   riskTier: RiskTier;
   requiredPermissions: readonly string[];
+  maxItems?: number;
   maxBytes?: number;
   piiFields?: readonly string[];
   summaryFields?: readonly string[];
@@ -90,10 +188,11 @@ export interface AdapterToolConfig<TArgs extends Record<string, unknown>, TResul
   editableFields?: readonly string[];
   confirmationTitle?: string;
   buildConfirmationSummary?: (args: TArgs) => Record<string, unknown>;
-  executeLegacy: (args: TArgs, caller: CallerContext) => Promise<TResult>;
+  /** Framework-agnostic legacy invoker; receives verified caller + idempotencyKey for L2/L3 writes. */
+  executeLegacy: (args: TArgs, caller: CallerContext, idempotencyKey?: string) => Promise<TResult>;
 }
 
-function canonicalize(value: unknown): unknown {
+export function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -106,6 +205,10 @@ function canonicalize(value: unknown): unknown {
     return out;
   }
   return value;
+}
+
+export function canonicalHash(businessArgs: Record<string, unknown>): string {
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(businessArgs))).digest('hex');
 }
 
 function stripControlArgs<TArgs extends Record<string, unknown>>(
@@ -123,24 +226,38 @@ function excludeKeys(obj: Record<string, unknown>, keys: ReadonlySet<string>): R
   return out;
 }
 
-function canonicalHash(businessArgs: Record<string, unknown>): string {
-  return crypto.createHash('sha256').update(JSON.stringify(canonicalize(businessArgs))).digest('hex');
-}
+function applyOutputBudget<T>(
+  data: T,
+  maxItems: number,
+  maxBytes: number,
+): { data: T | Record<string, unknown>; truncated: boolean } {
+  let truncated = false;
+  let working: unknown = data;
 
-function applyOutputBudget<T>(data: T, maxBytes: number): { data: T | Record<string, unknown>; truncated: boolean } {
-  const serialized = JSON.stringify(data);
-  if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) {
-    return { data, truncated: false };
+  if (Array.isArray(working) && working.length > maxItems) {
+    working = working.slice(0, maxItems);
+    truncated = true;
+  } else if (working && typeof working === 'object' && Array.isArray((working as Record<string, unknown>).items)) {
+    const items = (working as Record<string, unknown>).items as unknown[];
+    if (items.length > maxItems) {
+      working = { ...(working as Record<string, unknown>), items: items.slice(0, maxItems) };
+      truncated = true;
+    }
   }
-  if (Array.isArray(data)) {
-    const trimmed = [...data];
+
+  const serialized = JSON.stringify(working);
+  if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) {
+    return { data: working as T, truncated };
+  }
+  if (Array.isArray(working)) {
+    const trimmed = [...working];
     while (trimmed.length > 0 && Buffer.byteLength(JSON.stringify(trimmed), 'utf8') > maxBytes) {
       trimmed.pop();
     }
     return { data: trimmed as unknown as T, truncated: true };
   }
-  if (data && typeof data === 'object' && Array.isArray((data as Record<string, unknown>).items)) {
-    const copy = { ...(data as Record<string, unknown>) };
+  if (working && typeof working === 'object' && Array.isArray((working as Record<string, unknown>).items)) {
+    const copy = { ...(working as Record<string, unknown>) };
     const trimmed = [...(copy.items as unknown[])];
     while (trimmed.length > 0 && Buffer.byteLength(JSON.stringify({ ...copy, items: trimmed }), 'utf8') > maxBytes) {
       trimmed.pop();
@@ -170,6 +287,10 @@ function redactPii<T>(value: T, piiFields: ReadonlySet<string>): T {
   return copy as T;
 }
 
+/**
+ * Fail-closed confirmation summary projection:
+ * NEVER echoes raw businessArgs when summaryFields is empty and no buildConfirmationSummary is supplied.
+ */
 function buildSafeSummary<TArgs extends Record<string, unknown>>(
   businessArgs: Record<string, unknown>,
   config: AdapterToolConfig<TArgs, unknown>,
@@ -186,11 +307,15 @@ function buildSafeSummary<TArgs extends Record<string, unknown>>(
       }
     }
   } else {
-    rawSummary = businessArgs;
+    rawSummary = {};
   }
   return redactPii(rawSummary, piiSet);
 }
 
+/**
+ * Framework-agnostic core Adapter class.
+ * Wire into NestJS/Express/Next.js/MCP handlers by extracting verified CallerContext from your auth middleware.
+ */
 export class LegacyApiAdapter {
   constructor(
     private readonly confirmationStore: ConfirmationStore,
@@ -199,21 +324,27 @@ export class LegacyApiAdapter {
 
   async invoke<TArgs extends Record<string, unknown>, TResult>(
     config: AdapterToolConfig<TArgs, TResult>,
-    rawArgs: TArgs & { confirmationToken?: string; approvalRequestId?: string },
+    rawArgs: TArgs & { confirmationToken?: string; approvalRequestId?: string; idempotencyKey?: string },
     caller: CallerContext | null,
   ): Promise<ToolResult<TResult>> {
     const startedAt = Date.now();
-    const businessArgs = stripControlArgs(rawArgs);
-    const argsHash = canonicalHash(businessArgs);
-    const editableSet =
-      config.riskTier === 'L2' && config.editableFields?.length ? new Set(config.editableFields) : new Set<string>();
-    const verificationHash =
-      editableSet.size > 0 ? canonicalHash(excludeKeys(businessArgs, editableSet)) : argsHash;
     const isMutation = config.riskTier === 'L2' || config.riskTier === 'L3';
     const piiSet = new Set(config.piiFields ?? []);
+    let argsHash = 'unhashable';
+    let lockedArgsHash: string | undefined;
+    let confirmationTokenId: string | undefined;
+    let idempotencyKey: string | undefined;
     let status: 'ok' | 'confirmation_required' | 'denied' | 'error' = 'error';
 
     try {
+      const businessArgs = stripControlArgs(rawArgs ?? ({} as TArgs));
+      argsHash = canonicalHash(businessArgs);
+      const editableSet =
+        config.riskTier === 'L2' && config.editableFields?.length ? new Set(config.editableFields) : new Set<string>();
+      lockedArgsHash =
+        editableSet.size > 0 ? canonicalHash(excludeKeys(businessArgs, editableSet)) : argsHash;
+
+      // Stage 1: Verified OBO Auth
       if (!caller || !caller.userId || !caller.oboToken) {
         status = 'denied';
         return {
@@ -226,6 +357,7 @@ export class LegacyApiAdapter {
         };
       }
 
+      // Stage 2: RBAC check (+ TODO(guard): wire row-level anti-IDOR tenant/dept ownership check per entity)
       const missingPerm = config.requiredPermissions.find((p) => !caller.permissions.includes(p));
       if (missingPerm) {
         status = 'denied';
@@ -239,17 +371,25 @@ export class LegacyApiAdapter {
         };
       }
 
-      if (config.riskTier === 'L2' || config.riskTier === 'L3') {
+      // TODO(guard): Stage 3 — validate businessArgs against your JSON Schema (pageSize <= 50, enums, string lengths).
+
+      if (isMutation) {
+        const rawIdk = typeof rawArgs.idempotencyKey === 'string' ? rawArgs.idempotencyKey.trim() : '';
+        idempotencyKey =
+          rawIdk ||
+          `idk_${crypto.createHash('sha256').update(`${caller.userId}:${config.toolName}:${argsHash}`).digest('hex').slice(0, 24)}`;
+
         const dualRequired = config.riskTier === 'L3';
         const token = rawArgs.confirmationToken;
         if (!token) {
           const issued = await this.confirmationStore.issue({
             userId: caller.userId,
             toolName: config.toolName,
-            argsHash: verificationHash,
+            lockedArgsHash,
             ttlSeconds: 300,
             dualApprovalRequired: dualRequired,
           });
+          confirmationTokenId = issued.token.slice(0, 12);
           status = 'confirmation_required';
           return {
             ok: false,
@@ -274,20 +414,21 @@ export class LegacyApiAdapter {
           };
         }
 
+        confirmationTokenId = token.slice(0, 12);
         const consumed = dualRequired
           ? this.confirmationStore.consumeDualApproval
             ? await this.confirmationStore.consumeDualApproval({
                 token,
                 requesterId: caller.userId,
                 toolName: config.toolName,
-                argsHash: verificationHash,
+                lockedArgsHash,
               })
             : false
           : await this.confirmationStore.consume({
               token,
               userId: caller.userId,
               toolName: config.toolName,
-              argsHash: verificationHash,
+              lockedArgsHash,
             });
 
         if (!consumed) {
@@ -308,10 +449,9 @@ export class LegacyApiAdapter {
         }
       }
 
-      const legacyResult = await config.executeLegacy(businessArgs as TArgs, caller);
+      const legacyResult = await config.executeLegacy(businessArgs as TArgs, caller, idempotencyKey);
       const safeData = redactPii(legacyResult, piiSet);
-      const maxBytes = config.maxBytes ?? 16384;
-      const budgeted = applyOutputBudget(safeData, maxBytes);
+      const budgeted = applyOutputBudget(safeData, config.maxItems ?? 50, config.maxBytes ?? 16384);
 
       status = 'ok';
       return {
@@ -330,8 +470,7 @@ export class LegacyApiAdapter {
           retryable: !isMutation,
           ...(isMutation
             ? {
-                suggestedAction:
-                  'Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first.',
+                suggestedAction: `Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey=${idempotencyKey ?? 'n/a'} first.`,
               }
             : {}),
         },
@@ -348,6 +487,9 @@ export class LegacyApiAdapter {
           status,
           latencyMs: Date.now() - startedAt,
           argsHash,
+          lockedArgsHash,
+          confirmationTokenId,
+          idempotencyKey,
         });
       }
     }

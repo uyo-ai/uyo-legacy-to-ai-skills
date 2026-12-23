@@ -2,8 +2,10 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -122,20 +124,25 @@ public sealed class LegacyApiAdapter
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var safeRawArgs = rawArgs ?? new Dictionary<string, object?>();
-        var businessArgs = StripControlArgs(safeRawArgs);
-        var argsHash = CanonicalArgsHash(businessArgs);
-        IReadOnlySet<string> editableSet = spec.RiskTier == RiskTier.L2 && spec.EditableFields.Count > 0
-            ? spec.EditableFields
-            : new HashSet<string>();
-        var verificationHash = editableSet.Count > 0
-            ? CanonicalArgsHash(ExcludeKeys(businessArgs, editableSet))
-            : argsHash;
         var isMutation = spec.RiskTier is RiskTier.L2 or RiskTier.L3;
+        var argsHash = "unhashable";
+        string? lockedArgsHash = null;
+        string? confirmationTokenId = null;
+        string? idempotencyKey = null;
         var status = "error";
 
         try
         {
+            var safeRawArgs = rawArgs ?? new Dictionary<string, object?>();
+            var businessArgs = StripControlArgs(safeRawArgs);
+            argsHash = CanonicalArgsHash(businessArgs);
+            IReadOnlySet<string> editableSet = spec.RiskTier == RiskTier.L2 && spec.EditableFields.Count > 0
+                ? spec.EditableFields
+                : new HashSet<string>();
+            lockedArgsHash = editableSet.Count > 0
+                ? CanonicalArgsHash(ExcludeKeys(businessArgs, editableSet))
+                : argsHash;
+
             if (caller is null || string.IsNullOrWhiteSpace(caller.UserId) || string.IsNullOrWhiteSpace(caller.OboToken))
             {
                 status = "denied";
@@ -143,6 +150,7 @@ public sealed class LegacyApiAdapter
                     "PERMISSION_DENIED", "Authenticated OBO user context is required.", false));
             }
 
+            // Stage 2: RBAC (+ TODO(guard): wire row-level anti-IDOR tenant/dept ownership check per entity)
             foreach (var perm in spec.RequiredPermissions)
             {
                 if (!caller.Permissions.Contains(perm))
@@ -153,8 +161,16 @@ public sealed class LegacyApiAdapter
                 }
             }
 
-            if (spec.RiskTier is RiskTier.L2 or RiskTier.L3)
+            // TODO(guard): Stage 3 — validate businessArgs against JSON Schema (pageSize <= 50, enums, max lengths).
+
+            if (isMutation)
             {
+                safeRawArgs.TryGetValue("idempotencyKey", out var rawIdkObj);
+                idempotencyKey = rawIdkObj is string sIdk && !string.IsNullOrWhiteSpace(sIdk)
+                    ? sIdk.Trim()
+                    : "idk_" + Sha256Hex($"{caller.UserId}:{spec.ToolName}:{argsHash}")[..24];
+                businessArgs["idempotencyKey"] = idempotencyKey;
+
                 var dualRequired = spec.RiskTier == RiskTier.L3;
                 safeRawArgs.TryGetValue("confirmationToken", out var tokenObj);
                 var token = tokenObj as string;
@@ -162,7 +178,8 @@ public sealed class LegacyApiAdapter
                 if (string.IsNullOrWhiteSpace(token))
                 {
                     var (issuedToken, expiresAt) = await _confirmationStore.IssueAsync(
-                        caller.UserId, spec.ToolName, verificationHash, TimeSpan.FromMinutes(5), dualRequired, ct);
+                        caller.UserId, spec.ToolName, lockedArgsHash, TimeSpan.FromMinutes(5), dualRequired, ct);
+                    confirmationTokenId = issuedToken.Length > 12 ? issuedToken[..12] : issuedToken;
                     var summary = BuildSafeSummary(businessArgs, spec.SummaryFields, spec.PiiFields);
                     status = "confirmation_required";
                     var msg = dualRequired
@@ -186,9 +203,10 @@ public sealed class LegacyApiAdapter
                             editableSet.Count > 0 ? editableSet : null)));
                 }
 
+                confirmationTokenId = token.Length > 12 ? token[..12] : token;
                 var consumed = dualRequired
-                    ? await _confirmationStore.ConsumeDualApprovalAsync(token, caller.UserId, spec.ToolName, verificationHash, ct)
-                    : await _confirmationStore.ConsumeAsync(token, caller.UserId, spec.ToolName, verificationHash, ct);
+                    ? await _confirmationStore.ConsumeDualApprovalAsync(token, caller.UserId, spec.ToolName, lockedArgsHash, ct)
+                    : await _confirmationStore.ConsumeAsync(token, caller.UserId, spec.ToolName, lockedArgsHash, ct);
 
                 if (!consumed)
                 {
@@ -202,6 +220,7 @@ public sealed class LegacyApiAdapter
 
             var data = await spec.ExecuteLegacy(businessArgs, caller, ct);
             var safeData = RedactPii(data, spec.PiiFields);
+            // TODO(guard): Stage 7 — enforce maxItems (<= 50) & maxBytes (<= 32768) output budget before returning.
             status = "ok";
             return ToolResult.Success(safeData, false);
         }
@@ -211,7 +230,7 @@ public sealed class LegacyApiAdapter
             // Log full exception server-side with caller.TraceId; never leak raw SQL/stack traces to the LLM.
             // Never auto-retry L2/L3 mutations on timeout/error to prevent duplicate orders or double charges.
             var suggestedAction = isMutation
-                ? "Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey first."
+                ? $"Do NOT auto-retry this write operation. Query latest record status or reconcile with idempotencyKey={idempotencyKey} first."
                 : null;
             return ToolResult.Failure(new ToolError(
                 "UPSTREAM_ERROR",
@@ -233,7 +252,10 @@ public sealed class LegacyApiAdapter
                     ["riskTier"] = spec.RiskTier.ToString(),
                     ["status"] = status,
                     ["latencyMs"] = sw.ElapsedMilliseconds,
-                    ["argsHash"] = argsHash
+                    ["argsHash"] = argsHash,
+                    ["lockedArgsHash"] = lockedArgsHash,
+                    ["confirmationTokenId"] = confirmationTokenId,
+                    ["idempotencyKey"] = idempotencyKey
                 }, ct);
             }
         }
@@ -262,27 +284,18 @@ public sealed class LegacyApiAdapter
         return copy;
     }
 
+    /// <summary>Fail-closed summary projection: never echoes raw businessArgs when summaryFields is empty.</summary>
     private static IDictionary<string, object?> BuildSafeSummary(
         IDictionary<string, object?> businessArgs,
         IReadOnlyList<string> summaryFields,
         IReadOnlySet<string> piiFields)
     {
         var projected = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (summaryFields.Count > 0)
+        foreach (var field in summaryFields)
         {
-            foreach (var field in summaryFields)
+            if (businessArgs.TryGetValue(field, out var val))
             {
-                if (businessArgs.TryGetValue(field, out var val))
-                {
-                    projected[field] = val;
-                }
-            }
-        }
-        else
-        {
-            foreach (var kv in businessArgs)
-            {
-                projected[kv.Key] = kv.Value;
+                projected[field] = val;
             }
         }
         return (IDictionary<string, object?>)RedactPii(projected, piiFields)!;
@@ -327,18 +340,44 @@ public sealed class LegacyApiAdapter
     private static string MaskPii(string raw) =>
         raw.Length <= 4 ? "****" : $"{raw[..2]}****{raw[^2..]}";
 
-    /// <summary>Recursive deterministic canonical JSON + SHA-256 hashing across all IDictionary and IEnumerable types.</summary>
+    private static readonly JsonSerializerOptions CanonicalJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static string Sha256Hex(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Recursive deterministic canonical JSON + SHA-256 hashing across IDictionary, IEnumerable, and System.Text.Json.JsonElement.
+    /// Uses UnsafeRelaxedJsonEscaping so UTF-8 and &lt;&gt;&amp; match TS/Java/Python/Go/PHP hashes byte-for-byte.
+    /// </summary>
     public static string CanonicalArgsHash(IDictionary<string, object?> businessArgs)
     {
         var normalized = NormalizeForJson(businessArgs);
-        var json = JsonSerializer.Serialize(normalized);
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(json));
-        return Convert.ToHexString(bytes).ToLowerInvariant();
+        var json = JsonSerializer.Serialize(normalized, CanonicalJsonOptions);
+        return Sha256Hex(json);
     }
 
     private static object? NormalizeForJson(object? value)
     {
         if (value is null) return null;
+        if (value is JsonElement el)
+        {
+            return el.ValueKind switch
+            {
+                JsonValueKind.Object => NormalizeJsonObject(el),
+                JsonValueKind.Array => el.EnumerateArray().Select(item => NormalizeForJson(item)).ToList(),
+                JsonValueKind.String => el.GetString(),
+                JsonValueKind.Number => el.TryGetInt64(out var l) ? l : el.GetDouble(),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null
+            };
+        }
         if (value is IDictionary dict)
         {
             var sorted = new SortedDictionary<string, object?>(StringComparer.Ordinal);
@@ -359,5 +398,15 @@ public sealed class LegacyApiAdapter
             return list;
         }
         return value;
+    }
+
+    private static SortedDictionary<string, object?> NormalizeJsonObject(JsonElement obj)
+    {
+        var sorted = new SortedDictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var prop in obj.EnumerateObject())
+        {
+            sorted[prop.Name] = NormalizeForJson(prop.Value);
+        }
+        return sorted;
     }
 }

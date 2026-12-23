@@ -1,11 +1,13 @@
 package aiadapter
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -105,12 +107,15 @@ func excludeKeys(args map[string]any, excluded map[string]struct{}) map[string]a
 }
 
 func canonicalArgsHash(businessArgs map[string]any) (string, error) {
-	// encoding/json sorts Go map keys recursively in lexicographical order.
-	b, err := json.Marshal(businessArgs)
-	if err != nil {
+	// Disable HTML escaping (<>&) so canonical JSON matches TS/Java/Python/C#/PHP SHA-256 byte-for-byte.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(businessArgs); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(b)
+	canonical := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
 }
 
@@ -150,17 +155,12 @@ func redactPII(value any, piiSet map[string]struct{}) any {
 	}
 }
 
+// Fail-closed summary projection: never echoes raw businessArgs when summaryFields is empty.
 func buildSafeSummary(businessArgs map[string]any, summaryFields []string, piiSet map[string]struct{}) map[string]any {
 	projected := make(map[string]any)
-	if len(summaryFields) > 0 {
-		for _, field := range summaryFields {
-			if val, exists := businessArgs[field]; exists {
-				projected[field] = val
-			}
-		}
-	} else {
-		for k, val := range businessArgs {
-			projected[k] = val
+	for _, field := range summaryFields {
+		if val, exists := businessArgs[field]; exists {
+			projected[field] = val
 		}
 	}
 	redacted, _ := redactPII(projected, piiSet).(map[string]any)
@@ -179,25 +179,30 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 			editableList = append(editableList, f)
 		}
 	}
-	verificationHash := argsHash
+	lockedArgsHash := argsHash
 	if hashErr == nil && len(editableSet) > 0 {
-		verificationHash, hashErr = canonicalArgsHash(excludeKeys(businessArgs, editableSet))
+		lockedArgsHash, hashErr = canonicalArgsHash(excludeKeys(businessArgs, editableSet))
 	}
 	isMutation := spec.RiskTier == RiskL2 || spec.RiskTier == RiskL3
+	confirmationTokenID := ""
+	idempotencyKey := ""
 	status := "error"
 
 	defer func() {
 		if caller != nil && caller.UserID != "" && a.auditLogger != nil {
 			a.auditLogger.Record(ctx, map[string]any{
-				"traceId":        caller.TraceID,
-				"conversationId": caller.ConversationID,
-				"userId":         caller.UserID,
-				"tenantId":       caller.TenantID,
-				"toolName":       spec.ToolName,
-				"riskTier":       string(spec.RiskTier),
-				"status":         status,
-				"latencyMs":      time.Since(started).Milliseconds(),
-				"argsHash":       argsHash,
+				"traceId":             caller.TraceID,
+				"conversationId":      caller.ConversationID,
+				"userId":              caller.UserID,
+				"tenantId":            caller.TenantID,
+				"toolName":            spec.ToolName,
+				"riskTier":            string(spec.RiskTier),
+				"status":              status,
+				"latencyMs":           time.Since(started).Milliseconds(),
+				"argsHash":            argsHash,
+				"lockedArgsHash":      lockedArgsHash,
+				"confirmationTokenId": confirmationTokenID,
+				"idempotencyKey":      idempotencyKey,
 			})
 		}
 	}()
@@ -229,16 +234,31 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 		piiSet[f] = struct{}{}
 	}
 
-	if spec.RiskTier == RiskL2 || spec.RiskTier == RiskL3 {
+	// TODO(guard): Stage 2 anti-IDOR ownership check + Stage 3 input schema validation (pageSize <= 50).
+
+	if isMutation {
+		if rawIdk, ok := rawArgs["idempotencyKey"].(string); ok && strings.TrimSpace(rawIdk) != "" {
+			idempotencyKey = strings.TrimSpace(rawIdk)
+		} else {
+			idkSum := sha256.Sum256([]byte(caller.UserID + ":" + spec.ToolName + ":" + argsHash))
+			idempotencyKey = "idk_" + hex.EncodeToString(idkSum[:])[:24]
+		}
+		businessArgs["idempotencyKey"] = idempotencyKey
+
 		dualRequired := spec.RiskTier == RiskL3
 		token, _ := rawArgs["confirmationToken"].(string)
 		if token == "" {
-			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, verificationHash, 5*time.Minute, dualRequired)
+			issued, expiresAt, err := a.confirmStore.Issue(ctx, caller.UserID, spec.ToolName, lockedArgsHash, 5*time.Minute, dualRequired)
 			if err != nil {
 				// Log raw err server-side with caller.TraceID; never leak internal store/DB details.
 				return ToolResult{OK: false, Error: &ToolError{
 					Code: "UPSTREAM_ERROR", Message: "Failed to initialize confirmation state. Check server audit logs.", Retryable: false,
 				}}
+			}
+			if len(issued) > 12 {
+				confirmationTokenID = issued[:12]
+			} else {
+				confirmationTokenID = issued
 			}
 			summary := buildSafeSummary(businessArgs, spec.SummaryFields, piiSet)
 			title := spec.ConfirmationTitle
@@ -268,14 +288,19 @@ func (a *LegacyAPIAdapter) Invoke(ctx context.Context, spec ToolSpec, rawArgs ma
 			}}
 		}
 
+		if len(token) > 12 {
+			confirmationTokenID = token[:12]
+		} else {
+			confirmationTokenID = token
+		}
 		var (
 			consumed bool
 			err      error
 		)
 		if dualRequired {
-			consumed, err = a.confirmStore.ConsumeDualApproval(ctx, token, caller.UserID, spec.ToolName, verificationHash)
+			consumed, err = a.confirmStore.ConsumeDualApproval(ctx, token, caller.UserID, spec.ToolName, lockedArgsHash)
 		} else {
-			consumed, err = a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, verificationHash)
+			consumed, err = a.confirmStore.Consume(ctx, token, caller.UserID, spec.ToolName, lockedArgsHash)
 		}
 		if err != nil || !consumed {
 			status = "denied"
