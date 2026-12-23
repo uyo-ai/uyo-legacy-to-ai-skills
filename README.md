@@ -48,6 +48,33 @@ Most teams trying to "add AI" to an existing business system hit the same four f
 
 ---
 
+## Supported Languages, Frameworks & Ecosystem
+
+The methodology and governance protocol are **100% stack-agnostic**, while shipping turnkey scripts, templates, and UI checklists for mainstream enterprise stacks:
+
+| Dimension | Built-in Turnkey Support | Stack-Agnostic Extension |
+| :--- | :--- | :--- |
+| **Backend Adapter Templates** | **TypeScript / Node.js** (NestJS, Express, Next.js, MCP SDK), **Java** (Spring Boot, Spring AI), **Python** (FastAPI, FastMCP), **Go** (Gin, Hertz, `net/http`) | Any backend language (**C#/.NET**, **PHP/Laravel**, **Ruby on Rails**, **Kotlin**, **Rust**) following the exact 8-stage contract |
+| **API Discovery Scanners (Zero-Dep)** | `scan-openapi.mjs` (OpenAPI 3.x / Swagger 2.x JSON) · `scan-routes.mjs` (static source scan for **Spring Boot Java/Kotlin**, **Express/NestJS JS/TS**, **FastAPI Python**, **Gin/Echo Go**) | Manual/agent inspection for GraphQL, gRPC/Protobuf, Dubbo, or custom MVC routers |
+| **Frontend & UI Systems** | **React** (Ant Design, shadcn/ui, MUI, Arco, Tailwind), **Vue 2/3** (Element Plus, Arco, Naive UI, Ant Design Vue), **Angular** (NG-ZORRO), **Svelte**, custom CSS variables | Any web frontend via the Design Token Extraction Checklist |
+| **Protocols & LLM Gateways** | **MCP** (Streamable HTTP / stdio), **AG-UI / SSE**, **OpenAI / Azure**, **Anthropic**, **Gemini**, **DeepSeek**, **Qwen**, private OpenAI-compatible gateways (**vLLM**, **Ollama**, **LiteLLM**, **OneAPI**) | Automatic `strict` schema stripping & HTTP 400 `thinking`/`web_search` fallback without weakening security |
+| **Compatible AI Coding Agents** | **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **GitHub Copilot**, **Cindy**, **OpenCode**, **WorkBuddy / Tencent SkillHub**, **Claude.ai Custom Skills**, **ClawHub** | Standard `SKILL.md` format (`skills.sh` compatible) |
+| **Helper Scripts Runtime** | **Node.js >= 18** & **Python 3** (zero external npm/pip dependencies) | Runs offline in air-gapped / intranet environments |
+
+---
+
+## Complete Feature Matrix
+
+| Module | Key Capabilities |
+| :--- | :--- |
+| **Phase 0 · Auto-Discovery & Brownfield Mode** | Detects backend stack, auth/RBAC model, UI kit, and existing AI modules. In **Brownfield** repos that already have a Model Provider page or AI homepage, classifies modules into `Reuse / Extend / Remediate / Build New` instead of duplicating or overwriting them. |
+| **Phase 1 · Read-Only Audit & Human Sign-Off** | Scans OpenAPI (`scan-openapi.mjs`) or backend source routes (`scan-routes.mjs`), merges noisy CRUD into business capabilities, assigns `L0`–`L3` tiers, flags PII & permission gaps, estimates effort (`S/M/L/Exclude`), and **halts at Hard Gate 1** for human sign-off. |
+| **Phase 2 · MCP Tool Standard & Manifest Validator** | Enforces `<domain>_<verb>_<object>` naming, `additionalProperties: false`, anti-identity-spoofing rules, list pagination (`<= 50`) & byte budgets (`<= 32 KB`), idempotency keys, recoverable error envelopes, and automated `validate-manifest.mjs` checks. |
+| **Phase 3 · 8-Stage Adapter & Security Eval Baseline** | Non-invasive intermediate Adapter enforcing OBO auth, RBAC/data scope, recursive canonical JSON SHA-256 hashing, `summaryFields` projection + PII redaction on confirmation cards, single-use anti-replay tokens, **`L3` independent dual-approval (`approverId != requesterId`)**, sanitized upstream errors, full audit logs, plus a 10-case stack-agnostic security regression baseline (`eval-cases.sample.json`). |
+| **Phase 4 · Native-Style AI Workbench & Provider Admin** | Mandatory **UI Style Preview Gate** (`H1`–`H3` Homepage presets & `B1`–`B3` Business Module presets including Floating AI Launcher + removable Page Reference Chip), **4 HITL card modes** (`confirm_card`, `editable_draft_card` with `editableFields` allowlist, `diff_confirm_card` Old→New comparison, `dual_approval`) + **Async Long-Running Task Card**, **No-Jargon Business Copy Guardrail** (separating end-user copy from admin collapsible diagnostics), and an admin-only **Model Provider Configuration** page (encrypted write-only keys, SSRF guard, Web Search DLP). |
+
+---
+
 ## Live Preview & Interactive Example
 
 Before generating production frontend code, **`uyo-native-ai-workbench`** enforces a **UI Style Preview Gate**: it extracts the host system's design tokens and presents host-styled previews so the user confirms **(1) Homepage / Console style (`H1`/`H2`/`H3`)** and **(2) Business Module Page style (`B1` Floating AI + Page Reference / `B2` Split Drawer / `B3` Inline Action)** first.
@@ -157,13 +184,16 @@ Requires Node.js >= 18 (zero external dependencies):
 # Scan an OpenAPI/Swagger JSON file and output a draft L0-L3 risk & effort table
 node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs examples/order-system/openapi.sample.json
 
+# Or statically scan backend source routes when no OpenAPI/Swagger exists (Spring / NestJS / Express / FastAPI / Gin)
+node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <path-to-legacy-backend-src>
+
 # Validate a generated tool & adapter manifest against security/HITL/permission policies
 node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json
 
 # Run the 8-stage Adapter CLI demo
 npm run demo
 
-# Run built-in script tests
+# Run built-in script & governance regression tests
 npm test
 ```
 
@@ -173,10 +203,10 @@ npm test
 
 | Tier | Operation Type | Auth Requirement | Human Confirmation | Default Policy |
 | :--- | :--- | :--- | :--- | :--- |
-| **L0** | Public / dictionary read-only | Authenticated session | Not required | Auto-execute |
-| **L1** | User/tenant-scoped business read | Mandatory OBO user token + RBAC + data scope | Not required | Auto-execute with truncation & PII redaction |
-| **L2** | Single-record write / workflow transition | Mandatory OBO user token + RBAC + idempotency key | **Mandatory** (UI card + server confirmation token) | Pause for user approval |
-| **L3** | Delete, batch mutation, financial/payout, RBAC/role change | OBO user token + strict policy | **Blocked by default** (explicit opt-in + dual approval + audit) | Deny unless explicitly approved |
+| **L0** | Public / dictionary read-only | Authenticated session | Not required (`none`) | Auto-execute |
+| **L1** | User/tenant-scoped business read | Mandatory OBO user token + RBAC + data scope | Not required (`none`) | Auto-execute with truncation & PII redaction |
+| **L2** | Single-record write / draft / config edit / workflow transition | Mandatory OBO user token + RBAC + idempotency key | **Mandatory** (`confirm_card` / `editable_draft_card` / `diff_confirm_card` + server confirmation token) | Pause for user approval |
+| **L3** | Delete, batch mutation, financial/payout, RBAC/role change | OBO user token + strict policy | **Blocked by default** (`dual_approval` with `approverId != requesterId` + explicit opt-in) | Deny unless explicitly approved |
 
 ---
 
@@ -196,11 +226,11 @@ uyo-legacy-to-ai-skills/
 ├── LICENSE
 ├── package.json
 ├── skills/
-│   ├── uyo-legacy-to-ai/
-│   ├── uyo-legacy-ai-audit/
-│   ├── uyo-mcp-tool-standard/
-│   ├── uyo-legacy-api-adapter/
-│   └── uyo-native-ai-workbench/
+│   ├── uyo-legacy-to-ai/          # Master orchestrator (Greenfield & Brownfield modes)
+│   ├── uyo-legacy-ai-audit/       # Read-only audit + scan-openapi.mjs & scan-routes.mjs
+│   ├── uyo-mcp-tool-standard/     # MCP tool standard + validate-manifest.mjs
+│   ├── uyo-legacy-api-adapter/    # 8-stage Adapter + TS/Java/Python/Go templates + eval-cases.sample.json
+│   └── uyo-native-ai-workbench/   # Native UI workbench (H1-H3 / B1-B3 / HITL & Async cards / Provider config)
 ├── docs/
 │   └── assets/                # Brand mark, creative hero banner & preview screenshots
 ├── examples/

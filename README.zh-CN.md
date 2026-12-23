@@ -36,6 +36,33 @@
 
 ---
 
+## 支持语言、技术栈与生态兼容矩阵
+
+核心治理规范与 4 阶段流程**完全技术栈无关**，同时针对企业主流前后端栈内置了开箱即用的脚本、代码模板和 UI 提取清单：
+
+| 维度 | 内置开箱支持 | 通用规范扩展 |
+| :--- | :--- | :--- |
+| **后端语言 & Adapter 模板** | **TypeScript / Node.js**（NestJS / Express / Next.js / MCP SDK）、**Java**（Spring Boot / Spring AI）、**Python**（FastAPI / FastMCP）、**Go**（Gin / Hertz / `net/http`） | 任意后端语言（**C# / .NET**、**PHP / Laravel**、**Ruby on Rails**、**Kotlin**、**Rust** 等）均可按同一套 8 阶段契约生成适配层 |
+| **存量接口盘点输入源（零依赖）** | `scan-openapi.mjs`（OpenAPI 3.x / Swagger 2.x JSON）· `scan-routes.mjs`（无 Swagger 老系统源码静态扫描：**Spring Boot Java/Kotlin**、**Express/NestJS JS/TS**、**FastAPI Python**、**Gin/Echo Go**） | 支持结合源码人工/AI 盘点 GraphQL、gRPC/Protobuf、Dubbo 或传统 MVC 路由 |
+| **前端框架 & UI 设计体系** | **React**（Ant Design / shadcn/ui / MUI / Arco / Tailwind）、**Vue 2/3**（Element Plus / Arco / Naive UI / Ant Design Vue）、**Angular**（NG-ZORRO）、**Svelte**、自研 CSS 变量体系 | 任意 Web 前端均可通过 Design Token 提取清单完成 1:1 视觉继承 |
+| **AI 协议 & 模型网关兼容** | **MCP**（Streamable HTTP / stdio）、**AG-UI / SSE**；支持 **OpenAI / Azure**、**Anthropic**、**Gemini**、**DeepSeek**、**通义千问 Qwen** 及私有化 OpenAI 兼容网关（**vLLM** / **Ollama** / **LiteLLM** / **OneAPI**） | 内置 `strict` Schema 剥离与 `thinking`/`web_search` HTTP 400 自动降级规范（绝不降级安全门禁） |
+| **兼容的 AI 编程工具 & 平台** | **Antigravity**、**Claude Code**、**Cursor**、**Codex**、**GitHub Copilot**、**Cindy**、**OpenCode**、**WorkBuddy / 腾讯 SkillHub**、**Claude.ai Custom Skills**、**ClawHub** | 遵循标准 `SKILL.md`（兼容 `skills.sh`） |
+| **辅助脚本运行环境** | **Node.js >= 18**（零第三方 npm 依赖） | 支持内网 / 离线环境直接运行 |
+
+---
+
+## 完整功能清单
+
+| 阶段 / 模块 | 核心功能亮点 |
+| :--- | :--- |
+| **Phase 0 · 仓库自检与 Brownfield 存量演进** | 自动侦测后端框架、鉴权与数据范围模型、前端组件库及**宿主已有的 AI / 模型配置模块**；若系统已有模型配置页或初版 AI 首页，按 **`Reuse / Extend / Remediate / Build New`** 增量接入，不重复造轮子，同时排查明文 Key、缺管理员权限等存量安全缺陷。 |
+| **Phase 1 · 双模式只读盘点与人工签字门禁** | 有 Swagger 时运行 `scan-openapi.mjs`，无 Swagger 时运行 `scan-routes.mjs` 静态扫描多框架路由与权限注解；按业务语义聚合能力、输出 `L0`–`L3` 风险与 PII 脱敏清单及人天评估（`S/M/L/Exclude`），**强制在门禁 1 暂停等待人工签字确认**。 |
+| **Phase 2 · MCP Tool 标准化与清单自动校验** | 强制 `<domain>_<verb>_<object>` 命名、`additionalProperties: false`、禁止模型传伪造身份字段、强制列表分页上限（`<= 50`）与 `<= 32 KB` 输出截断、幂等键与可自恢复错误体，内置 `validate-manifest.mjs` 自动拦截违规配置。 |
+| **Phase 3 · 8 阶段中间适配层与安全回归基线** | 4 语言模板统一实现：OBO 当前用户透传、RBAC 与行级数据范围校验、递归规范 JSON 哈希（SHA-256）、确认摘要 `summaryFields` 裁剪与 PII 脱敏、单次防重放确认令牌、**`L3` 独立双人复核（`approverId != requesterId`）**、上游异常脱敏、全量审计日志；内置 10 条技术栈无关安全回归评测基线 `eval-cases.sample.json`。 |
+| **Phase 4 · 原生风格 AI 工作台与供应商管理** | 强制 **UI 风格预演确认门禁**（`H1`–`H3` 首页预置 + `B1`–`B3` 业务页悬浮入口引用当前页/分屏抽屉/行内入口）；支持 **4 种 HITL 确认卡片**（`confirm_card`、`editable_draft_card` 白名单可编辑草稿直调受控端点、`diff_confirm_card` 旧值→新值 Diff 对比、`dual_approval` 双人复核）+ **异步长任务进度卡**；内置**业务文案去技术词护栏**（前台零 `MCP`/`OBO`/`L2`/`Schema` 术语，管理员折叠诊断区）与管理员**模型供应商配置页**（加密写回 + SSRF 防护 + 联网 DLP）。 |
+
+---
+
 ## 示例效果预览（先出本系统风格示例图 → 人工确认后再开发）
 
 在真正写前端业务代码之前，**`uyo-native-ai-workbench`** 强制执行**「UI 风格预演确认门禁」**：先提取宿主系统的 Design Tokens 与组件库，按当前系统风格给出 **(1) 首页预置方案（H1/H2/H3）** 与 **(2) 对应业务模块页预置方案（B1 悬浮入口引用当前页 / B2 右侧分屏抽屉 / B3 行内快捷入口）** 的交互示例图，由用户拍板后再正式编码。
@@ -136,13 +163,16 @@ AI 会严格按门禁执行：
 # 扫描 OpenAPI JSON，自动输出初版 L0-L3 风险分级与工作量评估表
 node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs examples/order-system/openapi.sample.json
 
+# 无 OpenAPI/Swagger 时，静态只读扫描后端源码路由（Spring / NestJS / Express / FastAPI / Gin）
+node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <后端源码目录>
+
 # 校验生成的 Tool & Adapter 清单是否符合安全、权限与人工确认红线
 node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json
 
 # 运行 8 阶段中间适配层 CLI 演示
 npm run demo
 
-# 运行仓库内置单元测试
+# 运行仓库内置单测与安全契约回归测试
 npm test
 ```
 
@@ -152,10 +182,10 @@ npm test
 
 | 级别 | 典型接口类型 | 权限要求 | 是否需人工确认 | 默认开放策略 |
 | :--- | :--- | :--- | :--- | :--- |
-| **L0** | 公共只读 / 字典 / 元数据 | 登录态 | 否 | 允许自动执行 |
-| **L1** | 业务只读查询（订单/客户/报表） | 强制透传当前用户 Token + RBAC + 数据范围 | 否 | 允许自动执行（强制分页截断 + 敏感字段脱敏） |
-| **L2** | 单条写操作 / 状态流转 / 审批提交 | 强制透传用户 Token + RBAC + 幂等键 | **必须**（前端确认卡片 + 服务端 Confirmation Token） | 挂起等待人工确认 |
-| **L3** | 删除 / 批量修改 / 资金打款 / 角色权限变更 | 严格权限 + 审计 | **默认禁止开放**（如需开放须显式批准 + 双重确认 + 强审计） | 默认拒绝 |
+| **L0** | 公共只读 / 字典 / 元数据 | 登录态 | 否（`none`） | 允许自动执行 |
+| **L1** | 业务只读查询（订单/客户/报表） | 强制透传当前用户 Token + RBAC + 数据范围 | 否（`none`） | 允许自动执行（强制分页截断 + 敏感字段脱敏） |
+| **L2** | 单条写操作 / 草稿新建 / 配置修改 / 审批流转 | 强制透传用户 Token + RBAC + 幂等键 | **必须**（`confirm_card` / `editable_draft_card` / `diff_confirm_card` + 服务端 Confirmation Token） | 挂起等待人工确认 |
+| **L3** | 删除 / 批量修改 / 资金打款 / 角色权限变更 | 严格权限 + 审计 | **默认禁止开放**（`dual_approval` 强制 `approverId != requesterId` 独立双人复核 + 显式批准） | 默认拒绝 |
 
 ---
 
@@ -175,16 +205,16 @@ uyo-legacy-to-ai-skills/
 ├── LICENSE                        # MIT 协议
 ├── package.json                   # 测试、校验与演示脚本入口
 ├── skills/
-│   ├── uyo-legacy-to-ai/          # 总控入口 Skill
-│   ├── uyo-legacy-ai-audit/       # 盘点评估 Skill + OpenAPI 扫描脚本
-│   ├── uyo-mcp-tool-standard/     # Tool 标准化 Skill + Manifest 校验脚本
-│   ├── uyo-legacy-api-adapter/    # 中间适配层 Skill + TS/Java/Python/Go 模板
-│   └── uyo-native-ai-workbench/   # 原生 UI 对话工作台 & 模型供应商配置 Skill
+│   ├── uyo-legacy-to-ai/          # 总控入口 Skill（支持 Greenfield 新建 & Brownfield 存量演进）
+│   ├── uyo-legacy-ai-audit/       # 盘点评估 Skill + scan-openapi.mjs & scan-routes.mjs
+│   ├── uyo-mcp-tool-standard/     # Tool 标准化 Skill + validate-manifest.mjs
+│   ├── uyo-legacy-api-adapter/    # 8 阶段中间适配层 + TS/Java/Python/Go 模板 + eval-cases.sample.json
+│   └── uyo-native-ai-workbench/   # 原生 UI 工作台（H1-H3 / B1-B3 / 4类确认卡与异步任务卡 / 模型配置）
 ├── docs/
 │   └── assets/                    # hiuyo 品牌 Logo、创意封面图与实机效果截图
 ├── examples/
 │   └── order-system/              # 完整端到端参考样例（含 CLI 演示与可交互工作台 HTML）
-└── tests/                         # 辅助脚本自动化测试
+└── tests/                         # 辅助脚本与安全契约自动化测试
 ```
 
 ---
