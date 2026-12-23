@@ -145,17 +145,28 @@ npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-ai-audit
 
 ---
 
-## 快速上手
+## 快速上手（一行安装 + 一句话启动改造）
 
-### 1. 在你的传统业务系统仓库里直接对 AI 说：
+### 1. 一行安装，一句话发给 AI 启动改造
 
-> 「使用 `uyo-legacy-to-ai` skill，先扫描我们当前项目的订单和库存模块接口，输出 AI 化改造功能清单、接口权限与人工确认分级、以及工作量评估表，等我人工确认后再生成中间适配类和符合当前系统 UI 风格的 AI 对话工作台。」
+```bash
+npx skills add uyo-ai/uyo-legacy-to-ai-skills
+```
+
+在你的传统业务系统仓库里，直接把下面**任意一句话**发给 AI（支持 Antigravity / Claude Code / Cursor / Codex / Cindy / WorkBuddy）：
+
+- **全流程端到端改造（推荐）**：
+  > 「用 `uyo-legacy-to-ai` 盘点这个项目，先出接口 L0–L3 风险分级、权限与人工确认清单和工期评估等我签字，确认后再做中间适配层和原生风格 AI 工作台。」
+- **存量项目增量接入（已有模型配置页 / 初版 AI 入口）**：
+  > 「用 `uyo-legacy-to-ai` 增量改造当前系统：复用我们已有的模型配置页，只补齐核心模块中间适配层、业务页悬浮 AI 入口和确认卡片。」
+- **只做只读评估，严禁改代码**：
+  > 「用 `uyo-legacy-ai-audit` 只读扫描当前后端接口，输出 L0–L3 风险评估与脱敏清单，不要改任何代码。」
 
 AI 会严格按门禁执行：
-1. 自动侦测当前项目的后端框架、鉴权方式、API 定义位置以及前端 UI 框架/主题 Token；
-2. 生成标准《评估与人工确认报告》（参考示例：[examples/order-system/assessment-report.md](./examples/order-system/assessment-report.md)）；
-3. **强制停下来等你确认**：由你勾选开放范围、核对权限码和数据范围、调整哪些接口需要人工确认、确认工作量；
-4. 你确认后，再按规范生成 MCP Tool 契约、中间适配类、前端工作台组件及单元测试，并自动跑合规范性校验脚本。
+1. 自动侦测后端框架、鉴权与数据范围模型、API 定义/路由源码、宿主已有 AI 模块以及前端主题 Token；
+2. 生成带机读签字块的《评估与人工确认报告》（参考示例：[examples/order-system/assessment-report.md](./examples/order-system/assessment-report.md)）；
+3. **强制停下来等你签字确认**：确认开放范围、权限与防 IDOR 规则、HITL 确认级别及工作量；
+4. 签字通过后，再按规范生成并校验 MCP Tool 清单、非侵入中间适配类、安全单测，以及先出本系统风格示例图确认后再落地的原生 AI 工作台。
 
 ### 2. 直接运行内置零依赖辅助脚本（Node.js >= 18）
 

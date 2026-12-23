@@ -162,19 +162,28 @@ npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-ai-audit
 
 ---
 
-## Quick Start
+## Quick Start (1-Line Install + 1-Sentence Prompt)
 
-### 1. Run the Full Transformation (Recommended)
+### 1. Install in 1 Line, Start with 1 Sentence
 
-In your existing business repository, prompt your coding agent:
+```bash
+npx skills add uyo-ai/uyo-legacy-to-ai-skills
+```
 
-> "Use the `uyo-legacy-to-ai` skill to audit this project's order and inventory APIs, evaluate permission and confirmation requirements, estimate effort, and wait for my sign-off before generating the adapter layer and native-style AI workbench."
+Then open your existing business repository in Antigravity, Claude Code, Cursor, Codex, Cindy, or WorkBuddy and paste **one sentence**:
 
-The agent will:
-1. Detect your backend framework, auth mechanism, API specs, and frontend UI kit.
-2. Produce an **Assessment & Sign-Off Report** (see [examples/order-system/assessment-report.md](./examples/order-system/assessment-report.md)).
-3. **Stop and wait** for you to approve/edit the tool list, risk tiers, permission rules, and effort estimate.
-4. Generate the standardized MCP tool manifest, non-invasive adapter classes, tests, and native-style workbench UI.
+- **Full End-to-End Modernization (Recommended)**:
+  > `"Use uyo-legacy-to-ai to audit this repo first—output the L0-L3 risk, RBAC/HITL, and effort report for my sign-off before generating adapters and a native-style AI workbench."`
+- **Brownfield Incremental Adoption (Already Have Model Settings / AI Entry)**:
+  > `"Use uyo-legacy-to-ai in brownfield mode: reuse our existing Model Provider settings and incrementally add adapters, a floating page-reference AI launcher, and confirmation cards."`
+- **Read-Only Audit Only (Zero Code Changes)**:
+  > `"Use uyo-legacy-ai-audit read-only to scan our backend endpoints and output an L0-L3 risk and PII redaction report without editing any code."`
+
+The agent will automatically:
+1. Detect your backend framework, auth mechanism, API specs (or source routes), existing AI modules, and frontend UI tokens.
+2. Produce a machine-verifiable **Assessment & Sign-Off Report** (see [examples/order-system/assessment-report.md](./examples/order-system/assessment-report.md)).
+3. **Stop and wait** for your sign-off on scope, risk tiers, RBAC/IDOR rules, and effort estimate.
+4. Generate the validated MCP tool manifest, non-invasive adapter classes, security tests, and host-styled workbench previews before writing production UI code.
 
 ### 2. Run the Bundled Helper Scripts Directly
 
