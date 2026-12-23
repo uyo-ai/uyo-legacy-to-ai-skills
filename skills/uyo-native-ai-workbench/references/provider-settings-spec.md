@@ -66,11 +66,29 @@ The AI chat composer sends explicit, sanitized runtime options per turn (validat
 | **Model Selector** | Enabled models from configured providers | Reject if model is disabled or outside user's role allowlist |
 | **Thinking Level** | `off` / `low` / `medium` / `high` | Map to provider-native parameter (`reasoning_effort` / `thinking.budget_tokens`); hide or disable if model lacks reasoning support |
 | **Web Search Toggle** | `false` (default) / `true` | Enforce org policy; if disabled globally or blocked by DLP rule, force `false` on server |
-| **Business Tool Scope** | Active MCP toolset (e.g., `Order MCP · 3 Tools`) | Server still enforces OBO RBAC & HITL regardless of frontend selection |
+| **Business Tool Scope** | Active business capability set (e.g., `订单助手 · 3 项能力` / `Order Assistant · 3 Capabilities`) | Server still enforces OBO RBAC & HITL regardless of frontend selection |
 
 ---
 
-## 5. Required UI Sections on the Provider Configuration Page
+## 5. Brownfield Reuse & OpenAI-Compatible Fallback Rules
+
+### 5.1 Reusing an Existing Model Provider Module (Brownfield Mode)
+When the host system already ships a Model Provider Configuration page or internal LLM gateway:
+- **Do NOT build a duplicate configuration page.** Bind the AI workbench directly to the host's existing model registry.
+- **Run a mandatory security audit** on the existing provider module before reuse, flagging any gaps for remediation:
+  - Plaintext API keys returned in GET responses or frontend state -> remediate to write-only masked fingerprints.
+  - Missing admin-only RBAC on provider CRUD endpoints -> remediate with `ai:provider:manage` (or host equivalent).
+  - Unprotected custom `baseUrl` "Test Connection" endpoint -> add SSRF allowlist / metadata IP block.
+  - Missing Web Search DLP policy -> add server-side enforcement blocking web search during internal PII queries.
+
+### 5.2 OpenAI-Compatible Gateway Fallback (vLLM / OneAPI / Third-Party Gateways)
+1. **Schema Transport Compatibility**: If a private or OpenAI-compatible gateway rejects vendor-only JSON Schema flags (e.g., `strict: true`), strip the unsupported flag at the gateway adapter while preserving full schema enforcement inside `LegacyApiAdapter`.
+2. **Graceful HTTP 400 Capability Downgrade**: If `thinking`/`reasoning_effort` or `web_search` triggers an HTTP `400` from an upstream model gateway, retry **once** without that optional parameter and show a calm business-language notice in the workbench.
+3. **Invariant Security Boundary**: Model or gateway fallback MUST NEVER relax OBO authentication, RBAC checks, PII redaction, or `L2`/`L3` confirmation enforcement.
+
+---
+
+## 6. Required UI Sections on the Provider Configuration Page
 
 Style strictly with host UI tokens and components (`references/ui-extraction-checklist.md`):
 1. **Provider List (Left Pane)**: Pre-configured & custom providers with status indicator (`Connected` / `Unconfigured` / `Disabled`), toggle switch, and `+ Add Custom Provider` button.

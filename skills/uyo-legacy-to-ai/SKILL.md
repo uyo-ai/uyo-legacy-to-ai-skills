@@ -35,19 +35,22 @@ Transform an existing business application into a governed, AI-native business w
 
 Execute phases strictly in order. Do not skip gates.
 
-### Phase 0: Repository Auto-Discovery (Read-Only)
+### Phase 0: Repository Auto-Discovery & Brownfield Detection (Read-Only)
 
 Inspect the target repository before asking questions:
 - **Backend stack**: language, web framework (Spring Boot, NestJS/Express, FastAPI, Gin, Laravel, .NET, etc.), API spec source (OpenAPI/Swagger, GraphQL, controller annotations, router files).
 - **Auth & permission model**: JWT/OAuth/Session/Sa-Token/Spring Security, permission code conventions, tenant/department/owner data-scope mechanism.
 - **Frontend stack & UI system**: React/Vue/Angular/Svelte, component library (Ant Design, Element Plus, shadcn/ui, MUI, Arco, custom), CSS variables / Tailwind config / theme tokens.
+- **Brownfield AI Infrastructure Check (Incremental Adoption)**: Detect whether the host system already has an existing **Model Provider Configuration page**, **LLM gateway/proxy**, or **existing AI chat/homepage entry**.
+  - Classify each detected capability as **`Reuse`** (keep as-is), **`Extend`** (incrementally attach new adapters, `B1`/`B2` business-page floating entry, or HITL/diff/async cards), **`Remediate`** (reuse after fixing security gaps such as plaintext API keys or missing admin RBAC), or **`Build New`** (missing in host).
+  - Never duplicate an existing Model Provider module or overwrite an existing AI homepage when brownfield infrastructure already exists. Both mandatory gates (**Gate 1 Audit Sign-Off** and **Phase 4 UI Style Preview**) still apply in brownfield mode.
 
-Summarize what you detected in 5–10 lines and confirm any gaps with the user.
+Summarize what you detected (including the Greenfield vs Brownfield Reuse Matrix) in 5–12 lines and confirm any gaps with the user.
 
 ### Phase 1: Inventory, Governance Evaluation & Effort Estimation (`uyo-legacy-ai-audit`)
 
 Load and follow `../uyo-legacy-ai-audit/SKILL.md`:
-1. Scan target modules/OpenAPI specs (use `../uyo-legacy-ai-audit/scripts/scan-openapi.mjs` when an OpenAPI JSON spec exists).
+1. Scan target modules/API definitions: run `../uyo-legacy-ai-audit/scripts/scan-openapi.mjs` when an OpenAPI JSON spec exists, or `../uyo-legacy-ai-audit/scripts/scan-routes.mjs` for legacy repositories without Swagger/OpenAPI.
 2. Propose coarse-grained business tools rather than raw 1:1 CRUD mirrors.
 3. Classify every candidate into `L0` / `L1` / `L2` / `L3` using `../uyo-legacy-ai-audit/references/permission-hitl-matrix.md`.
 4. List every internal policy item requiring human confirmation (permission codes, data scope, PII fields to redact, confirmation rules, rate limits, audit sinks).

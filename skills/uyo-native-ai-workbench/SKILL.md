@@ -33,11 +33,11 @@ Inspect the host frontend repository and document a brief **UI Inheritance Map**
 1. **Framework & component library**: e.g., React + Ant Design / shadcn/ui / MUI, Vue 3 + Element Plus / Arco / Naive UI, Angular + NG-ZORRO.
 2. **Design tokens**: primary/accent colors, surface backgrounds, borders, text hierarchy (`primary`/`secondary`/`muted`), semantic status colors (`success`/`warning`/`danger`/`info`), border radii, font family & scale, spacing rhythm, elevation/shadows.
 3. **Dark/light theme & i18n**: how theme switching (`data-theme`, `.dark`, CSS variables, ConfigProvider) and translations (`i18n`, `useTranslation`, `$t`) work in the host app.
-4. **Navigation, global shell & preset surfaces**: catalog existing homepage/dashboard layout and representative business module pages so you can propose matching UI presets in Step 2.
+4. **Navigation, global shell & Brownfield AI inventory**: catalog existing homepage/dashboard layout, representative business module pages, AND any existing AI chat UI or Model Provider settings module. If brownfield AI modules exist, plan **incremental adoption** (`Reuse` / `Extend` / `Remediate`) rather than rebuilding them from scratch.
 
 ### Step 2: Generate Host-Styled UI Previews & Stop for Style Confirmation (Mandatory Gate)
 
-Before implementing production frontend code, generate **visual/interactive preview mockups** (e.g., standalone HTML previews using the extracted host CSS variables/tokens) so the user can visually confirm the design language and choose their preferred preset for **both surfaces**:
+Before implementing production frontend code, generate **visual/interactive preview mockups** (e.g., standalone HTML previews using the extracted host CSS variables/tokens) so the user can visually confirm the design language and choose their preferred preset for **both surfaces** (in brownfield repos where an AI homepage already exists, preview only the incremental surfaces such as `B1`/`B2` business-page floating launchers and new HITL/diff/async cards):
 
 1. **Homepage / Console Preset (首页风格确认)** — present 2–3 host-styled options for the user to pick:
    - **Preset H1 (AI-First Global Centerpiece)**: Main AI chat dialog presented directly on the homepage (with Model Selector, Thinking Level, Web Search toggle, MCP tools) + compact live business snapshot strip.
@@ -58,26 +58,28 @@ Before implementing production frontend code, generate **visual/interactive prev
   - Bind colors exclusively through the host app's CSS variables / theme tokens—never hardcode foreign palettes.
   - When integrating into a **Homepage / Console Dashboard**, keep legacy KPIs, pending-task queues, and charts intact; embed a compact native AI command bar + briefing card that expands cleanly inline or opens the workbench drawer without layout jank.
   - When implementing **Floating AI Entry + Current Page Reference (Preset B1)**, display an explicit, removable **Page Reference Chip** inside the composer showing the referenced route/module/entity (e.g., `📎 Sales Orders · ORD-20260410-0088`) and pass it strictly as a non-authoritative UI hint—never pass caller identity or permissions from the frontend.
-  - Render a clean **Composer Control Toolbar** inside the chat input box (Model Selector synced from enabled providers, Thinking/Reasoning Level `off/low/medium/high`, Web Search toggle respecting org DLP policy, and active MCP Toolset pill).
+  - Render a clean **Composer Control Toolbar** inside the chat input box (Model Selector synced from enabled providers, Thinking/Reasoning Level `off/low/medium/high`, Web Search toggle respecting org DLP policy, and a plain-business capability pill—never exposing internal jargon like `MCP`, `OBO`, `L2`, or `Schema` to business users).
   - Preserve host keyboard shortcuts, scroll behavior, and responsive breakpoints.
 
-### Step 4: Implement Model Provider Configuration Page (Admin-Only)
+### Step 4: Implement or Reuse Model Provider Configuration Page (Admin-Only)
 
 Follow `references/provider-settings-spec.md`:
-- Build a native-style **AI Model Providers** settings page protected by admin RBAC (e.g., `ai:provider:manage`) and excluded from LLM tool exposure.
-- Support standard & OpenAI-compatible private providers (vLLM, Ollama, LiteLLM, DeepSeek, Qwen, OpenAI, Anthropic, Gemini) with Base URL, write-only encrypted API Key (masked display only), **Test Connection** latency check, per-model capability badges (`Tool Calling`, `Thinking`, `Web Search`), and enterprise runtime guardrails (Web Search DLP toggle, default thinking level, token quota).
+- **Brownfield check first**: if the host system already has a Model Provider management module, reuse it and run the security remediation checklist (admin RBAC, write-only encrypted keys, SSRF guard, Web Search DLP toggle, OpenAI-compatible HTTP 400 fallback) instead of building a duplicate settings page.
+- Otherwise, build a native-style **AI Model Providers** settings page protected by admin RBAC (e.g., `ai:provider:manage`) and excluded from LLM tool exposure.
+- Support standard & OpenAI-compatible private providers (vLLM, Ollama, LiteLLM, DeepSeek, Qwen, OpenAI, Anthropic, Gemini) with Base URL, write-only encrypted API Key (masked display only), **Test Connection** latency check, per-model capability badges (`Tool Calling`, `Thinking`, `Web Search`), graceful HTTP 400 fallback when a gateway rejects `thinking`/`web_search`, and enterprise runtime guardrails (Web Search DLP toggle, default thinking level, token quota).
 - Ensure changes on the provider configuration page dynamically control which models, thinking levels, and web-search options appear in the AI chat composer.
 
-### Step 5: Implement Tool Execution & HITL Confirmation Cards
+### Step 5: Implement Tool Execution, HITL Confirmation & Async Task Cards
 
-Wire the workbench to the backend streaming protocol (SSE / AG-UI / MCP bridge) and render three structured message card types:
-1. **Tool Running / Completed Card**: shows business-friendly tool label (never raw internal function names alone), collapsible sanitized parameters, duration, and status badge (`running` / `success` / `denied` / `error`).
+Wire the workbench to the backend streaming protocol (SSE / AG-UI / MCP bridge), keep all end-user copy free of internal engineering jargon (move technical trace/tool details into an admin-only collapsible diagnostics drawer), and render four structured message card types:
+1. **Tool Running / Completed Card**: shows business-friendly action label (never raw internal function names alone), duration, and status badge (`running` / `success` / `denied` / `error`).
 2. **Structured Business Result Card**: renders list/detail payloads cleanly (compact host table or key-value descriptions) with explicit truncation notice when `truncated === true` and deep links back to the native business detail page when applicable.
-3. **Human-in-the-Loop (HITL) Confirmation Card (`L2` / `L3`)**:
+3. **Human-in-the-Loop (HITL) Confirmation Cards (`confirm_card` / `editable_draft_card` / `diff_confirm_card` / `dual_approval`)**:
    - Triggered automatically when an adapter returns `code: "CONFIRMATION_REQUIRED"` with `confirmationRequest`.
-   - Displays: warning badge (`L2` warning / `L3` danger), human-readable action title, key parameter summary table, impact note, expiration countdown, and explicit **Confirm** / **Cancel** buttons.
-   - On **Confirm**: sends the exact `confirmationToken` back to re-invoke the tool; disables button immediately to prevent double submission; transitions card cleanly to `Confirmed` → `Succeeded` / `Failed`.
+   - Displays: plain business badge (`待确认` / `需双人复核`), action title, projected & PII-masked summary (or `Old -> New` diff table for `diff_confirm_card`, or host form inputs strictly limited to `hitl.editableFields` for `editable_draft_card`), impact note, expiration countdown, and explicit **Confirm** / **Cancel** buttons.
+   - On **Confirm**: sends `confirmationToken` (and any allowed `editableFields` edits directly to the controlled submission endpoint—never bouncing edits back through the LLM); disables button immediately to prevent double submission; transitions card cleanly to `Confirmed` → `Succeeded` / `Failed`.
    - On **Cancel**: notifies the conversation that the user declined the action without mutating state.
+4. **Async Long-Running Task Card**: for slow batch/report jobs, displays queued/running progress, allows cooperative cancellation, and provides an OBO-authenticated Download/View Result button upon completion.
 
 ### Step 6: Security & UX Verification
 
