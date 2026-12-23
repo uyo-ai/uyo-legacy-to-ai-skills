@@ -13,14 +13,15 @@ This folder demonstrates all four phases of `uyo-legacy-to-ai-skills` on a concr
 1. **Input Legacy Spec** — [`openapi.sample.json`](./openapi.sample.json) (8 legacy endpoints across `L0`–`L3` and internal health checks)
 2. **Phase 1 Audit & Sign-Off Report** — [`assessment-report.md`](./assessment-report.md)
 3. **Phase 2 Validated Tool Manifest** — [`tool-manifest.sample.json`](./tool-manifest.sample.json)
-4. **Phase 3 Runnable Adapter CLI Demo** — [`adapter-demo.mjs`](./adapter-demo.mjs)
+4. **Phase 3 Runnable Adapter CLI Demo & Eval Baseline** — [`adapter-demo.mjs`](./adapter-demo.mjs) and stack-agnostic security regression template [`eval-cases.sample.json`](../../skills/uyo-legacy-api-adapter/templates/eval-cases.sample.json)
 5. **Phase 4 Interactive Native-Style Workbench Demo** — [`workbench-demo.html`](./workbench-demo.html)
 
 ## Try It Locally (Zero Dependencies)
 
 ```bash
-# 1. Phase 1: Scan the legacy OpenAPI spec
+# 1. Phase 1: Scan the legacy OpenAPI spec (or use scan-routes.mjs when no OpenAPI exists)
 node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs examples/order-system/openapi.sample.json
+node skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs <path-to-legacy-backend-src>
 
 # 2. Phase 2: Validate the standardized MCP tool manifest
 npm run validate:examples

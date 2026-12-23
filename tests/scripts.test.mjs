@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,10 @@ import {
   formatMarkdownReport,
   scanOpenApiSpec,
 } from '../skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs';
+import {
+  formatStaticMarkdownReport,
+  scanRoutesDirectory,
+} from '../skills/uyo-legacy-ai-audit/scripts/scan-routes.mjs';
 import {
   validateToolManifest,
 } from '../skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs';
@@ -129,6 +134,8 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     assert.match(fm, /^version:\s*\d+\.\d+\.\d+$/m, `${dir.name}/SKILL.md must declare semver version`);
     assert.match(fm, /^display_name:\s*.+/m, `${dir.name}/SKILL.md must declare display_name`);
     assert.match(fm, /^display_name_en:\s*.+/m, `${dir.name}/SKILL.md must declare display_name_en`);
+    const dnEn = /^display_name_en:\s*(.+)$/m.exec(fm);
+    assert.ok(dnEn && dnEn[1].trim().length <= 60, `${dir.name}/SKILL.md display_name_en must be <= 60 chars`);
     assert.match(fm, /^description:\s*.{20,}/m, `${dir.name}/SKILL.md must have a non-trivial description`);
     assert.match(fm, /^description_zh:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_zh`);
     assert.match(fm, /^description_en:\s*.{10,}/m, `${dir.name}/SKILL.md must declare description_en`);
@@ -143,4 +150,227 @@ test('all skills have valid SKILL.md frontmatter matching directory names with u
     );
     assert.match(fm, /author:\s*uyo/m, `${dir.name}/SKILL.md must include author: uyo`);
   }
+});
+
+test('validate-manifest supports editable_draft_card and diff_confirm_card while rejecting unsafe editableFields and L3 downgrades', () => {
+  const validDraftAndDiff = {
+    schemaVersion: '1.0.0',
+    systemName: 'order-system',
+    tools: [
+      {
+        name: 'order_create_draft',
+        description: 'Create an editable order draft requiring user review before submission.',
+        legacyEndpoints: ['POST /api/v1/orders'],
+        riskTier: 'L2',
+        authMode: 'obo_user',
+        requiredPermissions: ['order:create'],
+        dataScope: 'tenant',
+        hitl: {
+          required: true,
+          mode: 'editable_draft_card',
+          summaryFields: ['customerCode', 'note'],
+          editableFields: ['note'],
+        },
+        outputBudget: { maxBytes: 8192 },
+        auditLog: true,
+        idempotent: true,
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            customerCode: { type: 'string' },
+            note: { type: 'string' },
+            idempotencyKey: { type: 'string' },
+            confirmationToken: { type: 'string' },
+          },
+        },
+      },
+      {
+        name: 'order_update_shipping',
+        description: 'Update order shipping config with old-to-new diff confirmation.',
+        legacyEndpoints: ['PATCH /api/v1/orders/{orderNo}/shipping'],
+        riskTier: 'L2',
+        authMode: 'obo_user',
+        requiredPermissions: ['order:update'],
+        dataScope: 'tenant',
+        hitl: {
+          required: true,
+          mode: 'diff_confirm_card',
+          summaryFields: ['orderNo', 'carrier'],
+          editableFields: ['carrier'],
+        },
+        outputBudget: { maxBytes: 8192 },
+        auditLog: true,
+        idempotent: true,
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            orderNo: { type: 'string' },
+            carrier: { type: 'string' },
+            confirmationToken: { type: 'string' },
+          },
+        },
+      },
+    ],
+  };
+
+  const okRes = validateToolManifest(validDraftAndDiff);
+  assert.equal(okRes.valid, true, `Expected valid manifest, got: ${okRes.errors.join('; ')}`);
+
+  const badEditable = {
+    schemaVersion: '1.0.0',
+    systemName: 'unsafe-draft',
+    tools: [
+      {
+        name: 'order_create_draft',
+        description: 'Unsafe editable draft allowing tenantId edit and unknown field.',
+        legacyEndpoints: ['POST /api/v1/orders'],
+        riskTier: 'L2',
+        authMode: 'obo_user',
+        requiredPermissions: ['order:create'],
+        dataScope: 'tenant',
+        hitl: {
+          required: true,
+          mode: 'editable_draft_card',
+          summaryFields: ['note'],
+          editableFields: ['tenantId', 'nonExistentField'],
+        },
+        outputBudget: { maxBytes: 8192 },
+        auditLog: true,
+        idempotent: true,
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            note: { type: 'string' },
+            confirmationToken: { type: 'string' },
+          },
+        },
+      },
+      {
+        name: 'order_batch_refund',
+        description: 'Attempt to downgrade L3 dual_approval to editable_draft_card.',
+        legacyEndpoints: ['POST /api/v1/orders/batch-refund'],
+        riskTier: 'L3',
+        explicitlyApproved: true,
+        authMode: 'obo_user',
+        requiredPermissions: ['order:refund'],
+        dataScope: 'tenant',
+        hitl: {
+          required: true,
+          mode: 'editable_draft_card',
+          summaryFields: ['orderNo'],
+          editableFields: ['orderNo'],
+        },
+        outputBudget: { maxBytes: 8192 },
+        auditLog: true,
+        idempotent: true,
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            orderNo: { type: 'string' },
+            confirmationToken: { type: 'string' },
+          },
+        },
+      },
+    ],
+  };
+
+  const badRes = validateToolManifest(badEditable);
+  assert.equal(badRes.valid, false);
+  assert.ok(badRes.errors.some((e) => e.includes('must NOT allow editing sensitive/control field "tenantId"')));
+  assert.ok(badRes.errors.some((e) => e.includes('unknown inputSchema property "nonExistentField"')));
+  assert.ok(badRes.errors.some((e) => e.includes('L3 high-risk tool MUST require hitl.mode = "dual_approval"')));
+});
+
+test('scan-routes statically detects Spring, Express/NestJS, FastAPI, and Go Gin routes without OpenAPI', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uyo-routes-test-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'OrderController.java'),
+      `
+@RestController
+@RequestMapping("/api/v1/orders")
+public class OrderController {
+  @PreAuthorize("hasAuthority('order:read')")
+  @GetMapping("/{id}")
+  public OrderDto getOrder() { return null; }
+
+  @PreAuthorize("hasAuthority('order:approve')")
+  @PostMapping("/{id}/approve")
+  public void approveOrder() {}
+}
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'orders.controller.ts'),
+      `
+@Controller('/api/v1/customers')
+export class CustomerController {
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  async deleteCustomer() {}
+}
+router.get('/healthz', healthHandler);
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'routes.py'),
+      `
+router = APIRouter(prefix="/api/v1/dicts")
+@router.get("/statuses")
+async def list_statuses():
+    return []
+`,
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'routes.go'),
+      `
+grp := r.Group("/api/v1/invoices")
+grp.POST("/batch-refund", authMiddleware, handleBatchRefund)
+`,
+    );
+
+    const result = scanRoutesDirectory(tmp);
+    assert.equal(result.summary.mode, 'static-heuristic');
+    assert.equal(result.summary.totalEndpoints, 6);
+
+    const byKey = new Map(result.endpoints.map((ep) => [`${ep.method} ${ep.path}`, ep]));
+    assert.equal(byKey.get('GET /api/v1/orders/{id}').riskTier, 'L1');
+    assert.ok(byKey.get('GET /api/v1/orders/{id}').authAnnotations[0].includes('order:read'));
+    assert.equal(byKey.get('POST /api/v1/orders/{id}/approve').riskTier, 'L2');
+    assert.equal(byKey.get('DELETE /api/v1/customers/{id}').riskTier, 'L3');
+    assert.equal(byKey.get('GET /healthz').riskTier, 'EXCLUDE');
+    assert.equal(byKey.get('GET /api/v1/dicts/statuses').riskTier, 'L0');
+    assert.equal(byKey.get('POST /api/v1/invoices/batch-refund').riskTier, 'L3');
+
+    const md = formatStaticMarkdownReport(result);
+    assert.match(md, /Best-Effort Heuristic/);
+    assert.match(md, /manual human verification/i);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('adapter templates and security eval baseline satisfy hardened governance contracts', () => {
+  const evalPath = path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/eval-cases.sample.json');
+  const evalDoc = JSON.parse(fs.readFileSync(evalPath, 'utf8'));
+  assert.ok(Array.isArray(evalDoc.cases) && evalDoc.cases.length >= 10);
+  const categories = new Set(evalDoc.cases.map((c) => c.category));
+  for (const req of ['obo_auth', 'rbac', 'identity_spoofing', 'hitl_l2', 'hitl_tamper', 'hitl_replay', 'hitl_l3_dual_approval', 'pii_redaction', 'output_budget', 'error_sanitization']) {
+    assert.ok(categories.has(req), `Missing eval category "${req}"`);
+  }
+
+  const javaTpl = fs.readFileSync(path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/java-spring-adapter.java'), 'utf8');
+  assert.match(javaTpl, /toCanonicalJson/);
+  assert.match(javaTpl, /consumeDualApproval/);
+  assert.match(javaTpl, /buildSafeSummary/);
+  assert.doesNotMatch(javaTpl, /new TreeMap<>\(rawArgs\)/);
+
+  const goTpl = fs.readFileSync(path.join(ROOT, 'skills/uyo-legacy-api-adapter/templates/go-gin-adapter.go'), 'utf8');
+  assert.match(goTpl, /ConsumeDualApproval/);
+  assert.match(goTpl, /buildSafeSummary/);
+  assert.doesNotMatch(goTpl, /Message:\s*err\.Error\(\)/);
 });

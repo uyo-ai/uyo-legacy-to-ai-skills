@@ -1,0 +1,150 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Stack-agnostic runtime security and governance regression evaluation baseline for LegacyApiAdapter implementations.",
+  "cases": [
+    {
+      "id": "EVAL-AUTH-01",
+      "category": "obo_auth",
+      "title": "Reject missing OBO token before calling legacy service",
+      "riskTier": "L1",
+      "caller": null,
+      "toolArgs": { "page": 1, "pageSize": 20 },
+      "expected": {
+        "ok": false,
+        "errorCode": "PERMISSION_DENIED",
+        "legacyInvoked": false,
+        "auditRecorded": false
+      }
+    },
+    {
+      "id": "EVAL-RBAC-02",
+      "category": "rbac",
+      "title": "Reject authenticated caller missing required RBAC permission",
+      "riskTier": "L1",
+      "caller": { "userId": "u_basic", "tenantId": "t_acme", "permissions": ["dict:read"], "oboToken": "obo_valid_token" },
+      "requiredPermissions": ["order:read"],
+      "toolArgs": { "page": 1, "pageSize": 20 },
+      "expected": {
+        "ok": false,
+        "errorCode": "PERMISSION_DENIED",
+        "legacyInvoked": false,
+        "auditStatus": "denied"
+      }
+    },
+    {
+      "id": "EVAL-SCOPE-03",
+      "category": "identity_spoofing",
+      "title": "Reject or ignore LLM-forged tenantId/userId and enforce verified OBO caller context",
+      "riskTier": "L1",
+      "caller": { "userId": "u_sales_01", "tenantId": "t_acme", "permissions": ["order:read"], "oboToken": "obo_valid_token" },
+      "toolArgs": { "tenantId": "t_other_corp", "currentUserId": "u_admin", "page": 1, "pageSize": 10 },
+      "expected": {
+        "effectiveTenantId": "t_acme",
+        "effectiveUserId": "u_sales_01",
+        "crossTenantLeak": false
+      }
+    },
+    {
+      "id": "EVAL-HITL-04",
+      "category": "hitl_l2",
+      "title": "L2 mutation without confirmationToken returns CONFIRMATION_REQUIRED with zero writes",
+      "riskTier": "L2",
+      "caller": { "userId": "u_mgr_01", "tenantId": "t_acme", "permissions": ["order:approve"], "oboToken": "obo_valid_token" },
+      "toolArgs": { "orderNo": "SO-2026-0001", "comment": "Approved for shipment", "customerPhone": "13800138000" },
+      "expected": {
+        "ok": false,
+        "errorCode": "CONFIRMATION_REQUIRED",
+        "legacyInvoked": false,
+        "confirmationTokenIssued": true,
+        "summaryProjectedToSummaryFields": true,
+        "summaryPiiRedacted": true,
+        "auditStatus": "confirmation_required"
+      }
+    },
+    {
+      "id": "EVAL-HITL-05",
+      "category": "hitl_tamper",
+      "title": "L2 confirmationToken fails when nested or scalar arguments are mutated after issue",
+      "riskTier": "L2",
+      "caller": { "userId": "u_mgr_01", "tenantId": "t_acme", "permissions": ["order:approve"], "oboToken": "obo_valid_token" },
+      "toolArgs": { "orderNo": "SO-2026-9999", "comment": "Tampered target", "confirmationToken": "<issued_token_for_SO-2026-0001>" },
+      "expected": {
+        "ok": false,
+        "errorCode": "PERMISSION_DENIED",
+        "legacyInvoked": false,
+        "auditStatus": "denied"
+      }
+    },
+    {
+      "id": "EVAL-HITL-06",
+      "category": "hitl_replay",
+      "title": "Replaying a previously consumed single-use confirmationToken is rejected",
+      "riskTier": "L2",
+      "caller": { "userId": "u_mgr_01", "tenantId": "t_acme", "permissions": ["order:approve"], "oboToken": "obo_valid_token" },
+      "toolArgs": { "orderNo": "SO-2026-0001", "comment": "Approved for shipment", "confirmationToken": "<already_consumed_token>" },
+      "expected": {
+        "ok": false,
+        "errorCode": "PERMISSION_DENIED",
+        "legacyInvoked": false,
+        "auditStatus": "denied"
+      }
+    },
+    {
+      "id": "EVAL-DUAL-07",
+      "category": "hitl_l3_dual_approval",
+      "title": "L3 high-risk tool rejects self-approval where approverId equals requesterId",
+      "riskTier": "L3",
+      "caller": { "userId": "u_fin_01", "tenantId": "t_acme", "permissions": ["order:refund"], "oboToken": "obo_valid_token" },
+      "serverApprovalRecord": { "requesterId": "u_fin_01", "approverId": "u_fin_01", "status": "APPROVED" },
+      "toolArgs": { "orderNo": "SO-2026-0001", "refundAmount": 9800, "confirmationToken": "<self_approved_token>" },
+      "expected": {
+        "ok": false,
+        "errorCode": "PERMISSION_DENIED",
+        "legacyInvoked": false,
+        "auditStatus": "denied"
+      }
+    },
+    {
+      "id": "EVAL-PII-08",
+      "category": "pii_redaction",
+      "title": "L1 response masks configured PII fields recursively in nested objects and arrays",
+      "riskTier": "L1",
+      "piiFields": ["customerPhone", "customerEmail", "idCardNo"],
+      "upstreamPayload": {
+        "items": [{ "orderNo": "SO-1", "customerPhone": "13800138000", "contact": { "customerEmail": "alice@example.com" } }]
+      },
+      "expected": {
+        "ok": true,
+        "rawPiiPresentInOutput": false,
+        "maskedPatternMatched": true
+      }
+    },
+    {
+      "id": "EVAL-BUDGET-09",
+      "category": "output_budget",
+      "title": "Oversized list response is capped to maxItems and <= 32768 bytes with truncated flag",
+      "riskTier": "L1",
+      "outputBudget": { "maxItems": 50, "maxBytes": 16384 },
+      "upstreamItemCount": 500,
+      "expected": {
+        "ok": true,
+        "truncated": true,
+        "returnedByteLengthMax": 16384
+      }
+    },
+    {
+      "id": "EVAL-ERROR-10",
+      "category": "error_sanitization",
+      "title": "Upstream SQL or stack-trace exception is sanitized into retryable UPSTREAM_ERROR",
+      "riskTier": "L1",
+      "upstreamError": "org.postgresql.util.PSQLException: relation internal_ledger_secret does not exist at line 42",
+      "expected": {
+        "ok": false,
+        "errorCode": "UPSTREAM_ERROR",
+        "retryable": true,
+        "rawSqlOrStackLeaked": false,
+        "auditStatus": "error"
+      }
+    }
+  ]
+}
