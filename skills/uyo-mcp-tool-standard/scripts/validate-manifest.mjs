@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -25,7 +26,34 @@ const FORBIDDEN_EDITABLE_FIELDS = new Set([
   'confirmationToken', 'approvalRequestId',
 ]);
 
-export function validateToolManifest(manifest) {
+export function computeScopeSha256(tools) {
+  const canonicalScope = (Array.isArray(tools) ? tools : [])
+    .map((t) => ({
+      name: String(t?.name ?? ''),
+      riskTier: String(t?.riskTier ?? ''),
+      legacyEndpoints: Array.isArray(t?.legacyEndpoints) ? [...t.legacyEndpoints].sort() : [],
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalScope)).digest('hex');
+}
+
+function parseReportSignOff(reportContent) {
+  const blockMatch = /```yaml\s*\nsign_off:\n([\s\S]*?)```/m.exec(reportContent);
+  const src = blockMatch ? blockMatch[1] : reportContent;
+  const pick = (key) => {
+    const m = new RegExp(`^[ \\t]*${key}:\\s*(.+)$`, 'm').exec(src);
+    return m ? m[1].trim().replace(/^["']|["']$/g, '') : '';
+  };
+  return {
+    status: pick('status'),
+    approvedBy: pick('approved_by'),
+    approvedAt: pick('approved_at'),
+    scopeSha256: pick('scope_sha256'),
+  };
+}
+
+export function validateToolManifest(manifest, options = {}) {
+  const { requireSignOff = false, manifestPath = null } = options;
   const errors = [];
   const warnings = [];
 
@@ -44,6 +72,38 @@ export function validateToolManifest(manifest) {
   }
   if (manifest.tools.length > 40) {
     warnings.push(`Tool catalog has ${manifest.tools.length} tools (> 40). Consider grouping by role/domain to avoid LLM tool-selection degradation.`);
+  }
+
+  // Machine-readable Gate 1 Sign-Off verification
+  const expectedScopeHash = computeScopeSha256(manifest.tools);
+  if (requireSignOff || manifest.sourceReport) {
+    const sr = manifest.sourceReport;
+    if (!sr || typeof sr !== 'object') {
+      errors.push('Missing required "sourceReport" sign-off link ({ path, status, sha256 }) under --require-signoff');
+    } else {
+      if (sr.status !== 'approved') {
+        errors.push(`sourceReport.status must be "approved" before code generation (got "${sr.status ?? 'missing'}")`);
+      }
+      if (typeof sr.sha256 !== 'string' || sr.sha256 !== expectedScopeHash) {
+        errors.push(`sourceReport.sha256 mismatch: scope changed after sign-off (expected ${expectedScopeHash}, got ${sr.sha256 ?? 'missing'})`);
+      }
+      if (typeof sr.path !== 'string' || !sr.path.trim()) {
+        errors.push('sourceReport.path must point to the signed-off Assessment Report');
+      } else if (manifestPath) {
+        const resolvedReport = path.resolve(path.dirname(manifestPath), sr.path);
+        if (!fs.existsSync(resolvedReport)) {
+          errors.push(`sourceReport.path does not exist: ${sr.path}`);
+        } else {
+          const signOff = parseReportSignOff(fs.readFileSync(resolvedReport, 'utf8'));
+          if (signOff.status !== 'approved') {
+            errors.push(`Linked assessment report "${sr.path}" sign_off.status is not "approved" (got "${signOff.status || 'missing'}")`);
+          }
+          if (signOff.scopeSha256 && signOff.scopeSha256 !== expectedScopeHash) {
+            errors.push(`Linked assessment report "${sr.path}" scope_sha256 (${signOff.scopeSha256}) does not match current manifest scope (${expectedScopeHash})`);
+          }
+        }
+      }
+    }
   }
 
   const seenNames = new Set();
@@ -67,6 +127,8 @@ export function validateToolManifest(manifest) {
 
     if (typeof tool.description !== 'string' || tool.description.trim().length < 10) {
       errors.push(`${prefix}: description must be a clear string (>= 10 chars)`);
+    } else if (tool.description.trim().length > 240) {
+      warnings.push(`${prefix}: description length (${tool.description.trim().length}) exceeds recommended 240 chars`);
     }
 
     if (!Array.isArray(tool.legacyEndpoints) || tool.legacyEndpoints.length === 0) {
@@ -93,6 +155,10 @@ export function validateToolManifest(manifest) {
       }
     }
 
+    const schemaProps = tool.inputSchema?.properties && typeof tool.inputSchema.properties === 'object'
+      ? tool.inputSchema.properties
+      : null;
+
     const hitl = tool.hitl;
     if (!hitl || typeof hitl !== 'object' || typeof hitl.required !== 'boolean' || !VALID_HITL_MODES.has(hitl.mode)) {
       errors.push(`${prefix}: hitl must specify { required: boolean, mode: "none" | "confirm_card" | "editable_draft_card" | "diff_confirm_card" | "dual_approval" }`);
@@ -105,15 +171,24 @@ export function validateToolManifest(manifest) {
           errors.push(`${prefix}: L2 tool must declare hitl.summaryFields for the confirmation card`);
         }
       }
+      if (Array.isArray(hitl.summaryFields) && schemaProps) {
+        for (const sf of hitl.summaryFields) {
+          if (typeof sf !== 'string' || !sf.trim()) {
+            errors.push(`${prefix}: hitl.summaryFields must contain non-empty field names`);
+          } else if (!(sf in schemaProps)) {
+            errors.push(`${prefix}: hitl.summaryFields references unknown inputSchema property "${sf}"`);
+          }
+        }
+      }
       if (hitl.mode === 'editable_draft_card') {
         if (!Array.isArray(hitl.editableFields) || hitl.editableFields.length === 0) {
           errors.push(`${prefix}: hitl.mode "editable_draft_card" must declare a non-empty hitl.editableFields allowlist`);
         }
       }
       if (Array.isArray(hitl.editableFields)) {
-        const schemaProps = tool.inputSchema?.properties && typeof tool.inputSchema.properties === 'object'
-          ? tool.inputSchema.properties
-          : null;
+        if (tool.riskTier === 'L3' && hitl.editableFields.length > 0) {
+          errors.push(`${prefix}: L3 high-risk tool MUST NOT declare hitl.editableFields`);
+        }
         for (const field of hitl.editableFields) {
           if (typeof field !== 'string' || !field.trim()) {
             errors.push(`${prefix}: hitl.editableFields must contain non-empty field names`);
@@ -190,36 +265,63 @@ export function validateToolManifest(manifest) {
           }
         }
       }
-      if (['L2', 'L3'].includes(tool.riskTier) && !('confirmationToken' in props)) {
-        errors.push(`${prefix}: ${tool.riskTier} tool inputSchema must accept optional "confirmationToken" for server-side HITL verification`);
+      if (tool.isListQuery === true) {
+        if (!('page' in props) || !('pageSize' in props)) {
+          errors.push(`${prefix}: list tool (isListQuery: true) must declare "page" and "pageSize" in inputSchema.properties`);
+        } else if (typeof props.pageSize?.maximum !== 'number' || props.pageSize.maximum > 50 || props.pageSize.maximum <= 0) {
+          errors.push(`${prefix}: list tool "pageSize" must declare maximum in (0, 50]`);
+        }
+      }
+      if (['L2', 'L3'].includes(tool.riskTier)) {
+        if (!('confirmationToken' in props)) {
+          errors.push(`${prefix}: ${tool.riskTier} tool inputSchema must accept optional "confirmationToken" for server-side HITL verification`);
+        }
+        if (!('idempotencyKey' in props)) {
+          errors.push(`${prefix}: ${tool.riskTier} tool inputSchema must declare "idempotencyKey" to prevent duplicate writes`);
+        }
       }
     }
   }
 
-  return { valid: errors.length === 0, errors, warnings };
+  return {
+    valid: errors.length === 0,
+    scopeSha256: expectedScopeHash,
+    toolCount: manifest.tools.length,
+    errors,
+    warnings,
+  };
 }
 
 function runCli() {
   const args = process.argv.slice(2);
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
-    console.log('Usage: node validate-manifest.mjs <tool-manifest.json>');
+    console.log('Usage: node validate-manifest.mjs <tool-manifest.json> [--strict] [--require-signoff]');
     process.exit(args.length === 0 ? 1 : 0);
   }
-  const filePath = path.resolve(args[0]);
-  const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  const result = validateToolManifest(manifest);
-
-  for (const warn of result.warnings) {
-    console.warn(`[WARN] ${warn}`);
-  }
-  if (!result.valid) {
-    for (const err of result.errors) {
-      console.error(`[ERROR] ${err}`);
-    }
-    console.error(`Manifest validation FAILED with ${result.errors.length} error(s).`);
+  const fileArg = args.find((a) => !a.startsWith('-'));
+  if (!fileArg) {
+    console.error('Missing <tool-manifest.json> path.');
     process.exit(1);
   }
-  console.log(`Manifest validation PASSED (${manifest.tools.length} tool(s), ${result.warnings.length} warning(s)).`);
+  const strict = args.includes('--strict');
+  const requireSignOff = args.includes('--require-signoff');
+  const filePath = path.resolve(fileArg);
+  const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const result = validateToolManifest(manifest, { requireSignOff, manifestPath: filePath });
+
+  for (const warn of result.warnings) {
+    console.warn(`[WARN]  ${warn}`);
+  }
+  for (const err of result.errors) {
+    console.error(`[ERROR] ${err}`);
+  }
+
+  const failed = !result.valid || (strict && result.warnings.length > 0);
+  if (failed) {
+    console.error(`\nManifest validation FAILED (${result.errors.length} error(s), ${result.warnings.length} warning(s)${strict ? ', --strict' : ''}).`);
+    process.exit(1);
+  }
+  console.log(`Manifest validation PASSED (${result.toolCount} tool(s), ${result.warnings.length} warning(s), scope_sha256=${result.scopeSha256.slice(0, 12)}).`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

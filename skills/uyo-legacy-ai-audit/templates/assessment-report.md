@@ -1,6 +1,14 @@
 # AI Modernization Assessment & Governance Sign-Off Report
 
-> **Status**: `PENDING HUMAN SIGN-OFF` — Do NOT modify code or generate adapters until the checklist in Section 6 is approved.
+> **Status**: `PENDING HUMAN SIGN-OFF` — Do NOT modify code or generate adapters until `sign_off.status` below is explicitly set to `approved`.
+
+```yaml
+sign_off:
+  status: pending
+  approved_by: "<reviewer-name>"
+  approved_at: "<ISO-8601-timestamp>"
+  scope_sha256: "<sha256-of-approved-tool-scope>"
+```
 
 ## 1. Detected System Profile
 
