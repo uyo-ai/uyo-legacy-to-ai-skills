@@ -1,0 +1,1641 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="antd">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>uyo-legacy-to-ai-skills — AI Workbench &amp; Model Provider Configuration Demo</title>
+  <style>
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      /* Ant Design Light (Default Host Theme) */
+      --bg-app: #f5f7fa;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --bg-sidebar: #001529;
+      --text-sidebar: rgba(255, 255, 255, 0.72);
+      --text-sidebar-active: #ffffff;
+      --bg-sidebar-active: #1677ff;
+      --border: #e5e7eb;
+      --border-strong: #d1d5db;
+      --text-primary: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --brand: #1677ff;
+      --brand-hover: #0958d9;
+      --brand-soft: #e6f4ff;
+      --brand-border: #91caff;
+      --success: #16a34a;
+      --success-soft: #f0fdf4;
+      --success-border: #bbf7d0;
+      --warn: #d97706;
+      --warn-soft: #fffbeb;
+      --warn-border: #fcd34d;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --danger-border: #fecaca;
+      --radius-sm: 4px;
+      --radius: 6px;
+      --radius-lg: 12px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    html[data-theme="element"] {
+      --bg-app: #f2f3f5;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f5f7fa;
+      --bg-sidebar: #304156;
+      --text-sidebar: #bfcbd9;
+      --text-sidebar-active: #409eff;
+      --bg-sidebar-active: #263445;
+      --border: #dcdfe6;
+      --border-strong: #c0c4cc;
+      --text-primary: #303133;
+      --text-secondary: #606266;
+      --text-muted: #909399;
+      --brand: #409eff;
+      --brand-hover: #337ecc;
+      --brand-soft: #ecf5ff;
+      --brand-border: #a0cfff;
+      --success: #67c23a;
+      --success-soft: #f0f9eb;
+      --success-border: #b3e19d;
+      --warn: #e6a23c;
+      --warn-soft: #fdf6ec;
+      --warn-border: #f3d19e;
+      --danger: #f56c6c;
+      --danger-soft: #fef0f0;
+      --danger-border: #fab6b6;
+      --radius-sm: 3px;
+      --radius: 4px;
+      --radius-lg: 8px;
+    }
+
+    html[data-theme="dark"] {
+      --bg-app: #0b1120;
+      --bg-surface: #111827;
+      --bg-subtle: #1e293b;
+      --bg-sidebar: #090d16;
+      --text-sidebar: #94a3b8;
+      --text-sidebar-active: #f8fafc;
+      --bg-sidebar-active: #4f46e5;
+      --border: #1f2937;
+      --border-strong: #334155;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --brand: #6366f1;
+      --brand-hover: #4f46e5;
+      --brand-soft: rgba(99, 102, 241, 0.16);
+      --brand-border: rgba(99, 102, 241, 0.45);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --success-border: rgba(34, 197, 94, 0.4);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(245, 158, 11, 0.45);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(239, 68, 68, 0.45);
+      --radius-sm: 6px;
+      --radius: 8px;
+      --radius-lg: 12px;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-app);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.5;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Topbar */
+    .topbar {
+      height: 48px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      flex-shrink: 0;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .brand-logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: var(--radius);
+      background: var(--brand); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700;
+    }
+    .breadcrumb { color: var(--text-muted); font-size: 12px; border-left: 1px solid var(--border); padding-left: 12px; }
+    .breadcrumb strong { color: var(--text-primary); font-weight: 600; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+
+    .global-ai-trigger {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: var(--radius);
+      border: 1px solid var(--brand-border); background: var(--brand-soft);
+      color: var(--brand); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .global-ai-trigger kbd {
+      font-family: var(--font-mono); font-size: 10.5px; padding: 1px 5px;
+      border-radius: var(--radius-sm); background: var(--bg-surface);
+      border: 1px solid var(--brand-border); color: var(--text-secondary);
+    }
+
+    .theme-switcher {
+      display: inline-flex; align-items: center; background: var(--bg-subtle);
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 2px; gap: 2px;
+    }
+    .theme-btn {
+      border: none; background: transparent; color: var(--text-secondary);
+      padding: 4px 9px; border-radius: var(--radius-sm); font-size: 12px; cursor: pointer; font-weight: 500;
+    }
+    .theme-btn.active { background: var(--brand); color: #fff; }
+    .user-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--bg-subtle); border: 1px solid var(--border);
+      font-size: 12px; color: var(--text-secondary);
+    }
+    .user-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+
+    /* Workspace Shell */
+    .workspace { flex: 1; display: flex; min-height: 0; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 196px;
+      background: var(--bg-sidebar);
+      color: var(--text-sidebar);
+      padding: 12px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .nav-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.55; padding: 8px 10px 4px; }
+    .nav-item {
+      padding: 8px 11px;
+      border-radius: var(--radius);
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      color: var(--text-sidebar);
+      text-align: left;
+      width: 100%;
+    }
+    .nav-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+    .nav-item.active { background: var(--bg-sidebar-active); color: var(--text-sidebar-active); font-weight: 600; }
+    .nav-badge { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); color: #fff; }
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 10px;
+      border-radius: var(--radius);
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 11px;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.72);
+    }
+    .sidebar-footer strong { color: #fff; }
+
+    /* Views */
+    .view-pane { flex: 1; min-width: 0; display: none; min-height: 0; }
+    .view-pane.active { display: flex; }
+
+    /* ============================================================
+       VIEW 1: AI-First Global Centerpiece Chat Workbench
+       ============================================================ */
+    .ai-center-shell {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--bg-app);
+    }
+    .snapshot-strip {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .snapshot-metrics { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
+    .snapshot-item { display: inline-flex; align-items: center; gap: 6px; }
+    .snapshot-item strong { color: var(--text-primary); }
+
+    .ai-center-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 24px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .ai-center-column {
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Thinking Process Accordion */
+    .thinking-box {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      font-size: 12px;
+    }
+    .thinking-box summary {
+      padding: 7px 12px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+    }
+    .thinking-content {
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      line-height: 1.55;
+    }
+
+    .ai-center-results-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.12fr;
+      gap: 12px;
+      width: 100%;
+    }
+
+    /* Rich Center Composer Box (Model + Web Search + Thinking Level + MCP) */
+    .ai-composer-dock {
+      padding: 10px 24px 14px;
+      display: flex;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--bg-app);
+    }
+    .composer-card {
+      width: 100%;
+      max-width: 920px;
+      background: var(--bg-surface);
+      border: 1.5px solid var(--brand-border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .composer-textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      resize: none;
+      min-height: 40px;
+      line-height: 1.5;
+    }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .toolbar-left { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .toolbar-right { display: flex; align-items: center; gap: 8px; }
+
+    .ctrl-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      outline: none;
+    }
+    .ctrl-select:focus { border-color: var(--brand); }
+
+    .ctrl-toggle {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .ctrl-toggle.on {
+      background: var(--brand-soft);
+      border-color: var(--brand-border);
+      color: var(--brand);
+      font-weight: 600;
+    }
+    .ctrl-toggle.dlp-locked {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+
+    /* ============================================================
+       VIEW 3: Admin Model Provider Configuration Page
+       ============================================================ */
+    .settings-shell {
+      flex: 1;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      min-width: 0;
+    }
+    .settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .settings-header h1 { font-size: 16px; font-weight: 700; }
+    .settings-header p { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .provider-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .provider-item:last-child { border-bottom: none; }
+    .provider-item:hover { background: var(--bg-subtle); }
+    .provider-item.active { background: var(--brand-soft); border-left: 3px solid var(--brand); padding-left: 9px; }
+    .provider-name { font-weight: 600; font-size: 12.5px; color: var(--text-primary); }
+    .provider-sub { font-size: 11px; color: var(--text-muted); }
+
+    .form-grid {
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 14px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+    .field input, .field select {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus { border-color: var(--brand); }
+    .field-hint { font-size: 11px; color: var(--text-muted); }
+
+    .policy-row {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .policy-row:last-child { border-bottom: none; }
+
+    /* Shared Legacy Main / Cards / Tables / Chat Components */
+    .legacy-main { flex: 1; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .kpi-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 14px; box-shadow: var(--shadow-sm); }
+    .kpi-label { font-size: 12px; color: var(--text-muted); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .kpi-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+
+    .card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden; }
+    .card-header { padding: 9px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    .subtle-note { font-size: 11px; color: var(--text-muted); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    th { background: var(--bg-subtle); color: var(--text-secondary); font-weight: 600; font-size: 11.5px; }
+    tr:last-child td { border-bottom: none; }
+    tr.row-highlight { animation: rowFlash 1.4s ease; }
+    tr.row-selected { background: var(--brand-soft); }
+    tr.selectable-row { cursor: pointer; }
+    tr.selectable-row:hover { background: var(--bg-subtle); }
+    tr.selectable-row.row-selected:hover { background: var(--brand-soft); }
+    @keyframes rowFlash { 0% { background: var(--success-soft); } 100% { background: transparent; } }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+
+    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--radius-sm); font-size: 11px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+    .tag-brand { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); }
+    .tag-warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+    .tag-success { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
+    .tag-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+    .tag-neutral { background: var(--bg-subtle); color: var(--text-secondary); border-color: var(--border); }
+
+    .audit-list { max-height: 152px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px; }
+    .audit-row { padding: 6px 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+    .audit-row:last-child { border-bottom: none; }
+    .audit-time { color: var(--text-muted); flex-shrink: 0; }
+
+    /* Contextual Side Drawer (View 2) */
+    .ai-drawer { width: 470px; background: var(--bg-surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; box-shadow: -4px 0 18px rgba(15, 23, 42, 0.05); }
+    .ai-header { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .ai-title-wrap { display: flex; align-items: center; gap: 8px; }
+    .ai-avatar { width: 26px; height: 26px; border-radius: var(--radius); background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; }
+    .ai-title { font-weight: 700; font-size: 13.5px; }
+    .ai-sub { font-size: 11px; color: var(--text-muted); }
+    .obo-strip { padding: 6px 14px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+    .chat-feed { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; background: var(--bg-app); }
+
+    .msg { display: flex; flex-direction: column; gap: 6px; }
+    .msg.user { align-items: flex-end; }
+    .msg.assistant { align-items: flex-start; }
+    .bubble { max-width: 96%; padding: 8px 12px; border-radius: var(--radius-lg); font-size: 12.5px; line-height: 1.5; }
+    .msg.user .bubble { background: var(--brand); color: #fff; border-bottom-right-radius: 2px; }
+    .msg.assistant .bubble { background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); border-bottom-left-radius: 2px; box-shadow: var(--shadow-sm); width: 100%; }
+
+    .tool-card { width: 100%; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-sm); }
+    .tool-card-head { padding: 7px 10px; background: var(--bg-subtle); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; }
+    .tool-name { font-family: var(--font-mono); font-weight: 700; }
+    .tool-card-body { padding: 8px 10px; font-size: 12px; }
+    .mini-table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 4px; }
+    .mini-table th, .mini-table td { padding: 5px 6px; border-bottom: 1px solid var(--border); }
+    .mini-table th { background: var(--bg-subtle); font-weight: 600; }
+    .budget-bar { margin-top: 6px; font-size: 11px; color: var(--text-muted); display: flex; justify-content: space-between; }
+
+    .hitl-card { width: 100%; background: var(--bg-surface); border: 1.5px solid var(--warn-border); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow-sm); }
+    .hitl-card.resolved { border-color: var(--success-border); }
+    .hitl-card.cancelled { border-color: var(--border-strong); opacity: 0.85; }
+    .hitl-head { padding: 7px 11px; background: var(--warn-soft); border-bottom: 1px solid var(--warn-border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 12px; color: var(--warn); }
+    .hitl-card.resolved .hitl-head { background: var(--success-soft); border-bottom-color: var(--success-border); color: var(--success); }
+    .hitl-body { padding: 9px 11px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+    .kv-grid { display: grid; grid-template-columns: 82px 1fr; row-gap: 4px; column-gap: 8px; font-size: 11.5px; }
+    .kv-key { color: var(--text-muted); }
+    .kv-val { color: var(--text-primary); font-weight: 500; }
+    .token-line { margin-top: 2px; padding: 5px 8px; background: var(--bg-subtle); border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); display: flex; justify-content: space-between; }
+    .hitl-actions { padding: 8px 11px; border-top: 1px solid var(--border); background: var(--bg-subtle); display: flex; justify-content: flex-end; gap: 8px; }
+
+    .block-card { width: 100%; background: var(--bg-surface); border: 1.5px solid var(--danger-border); border-radius: var(--radius); overflow: hidden; }
+    .block-head { padding: 7px 10px; background: var(--danger-soft); border-bottom: 1px solid var(--danger-border); color: var(--danger); font-weight: 700; font-size: 12px; display: flex; justify-content: space-between; }
+    .block-body { padding: 8px 10px; font-size: 12px; color: var(--text-secondary); }
+
+    .btn { padding: 5px 12px; border-radius: var(--radius); font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary); }
+    .btn:hover { border-color: var(--brand); color: var(--brand); }
+    .btn-primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: #fff; }
+
+    /* Floating AI Launcher & Page-Reference Popover (Preset B1) */
+    #view-orders { position: relative; }
+    #view-orders.mode-floating .ai-drawer { display: none; }
+    #view-orders.mode-split .floating-ai-wrap { display: none; }
+    .mode-switcher {
+      display: inline-flex; align-items: center; background: var(--bg-subtle);
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 2px; gap: 2px;
+    }
+    .mode-btn {
+      border: none; background: transparent; color: var(--text-secondary);
+      padding: 3px 8px; border-radius: var(--radius-sm); font-size: 11.5px; cursor: pointer; font-weight: 500;
+    }
+    .mode-btn.active { background: var(--brand); color: #fff; }
+    .floating-ai-wrap {
+      position: absolute;
+      right: 22px;
+      bottom: 18px;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    .floating-fab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--brand-border);
+      background: var(--brand);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 10px 26px rgba(22, 119, 255, 0.32);
+    }
+    .floating-fab:hover { background: var(--brand-hover); }
+    .floating-fab-ctx {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .floating-popover {
+      width: 520px;
+      max-height: 620px;
+      background: var(--bg-surface);
+      border: 1.5px solid var(--brand-border);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 16px 42px rgba(15, 23, 42, 0.2);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .floating-popover.collapsed { display: none; }
+    .page-ref-bar {
+      padding: 6px 12px;
+      background: var(--brand-soft);
+      border-bottom: 1px solid var(--brand-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--brand);
+    }
+    .page-ref-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--brand-border);
+      color: var(--text-primary);
+      font-weight: 600;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+    .page-ref-remove {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-weight: 700;
+      padding: 0 2px;
+    }
+    .page-ref-remove:hover { color: var(--danger); }
+
+    .ai-footer { border-top: 1px solid var(--border); background: var(--bg-surface); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 7px; }
+    .quick-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-secondary); border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer; }
+    .chip:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+    .composer { display: flex; gap: 8px; }
+    .composer input { flex: 1; border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary); border-radius: var(--radius); padding: 7px 10px; font-size: 12.5px; outline: none; }
+    .composer input:focus { border-color: var(--brand); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-logo">
+        <span class="brand-mark">ERP</span>
+        <span>Acme Order Management</span>
+      </div>
+      <div class="breadcrumb" id="breadcrumb-text">Home / <strong>AI Business Workbench</strong> &nbsp;·&nbsp; Upgraded via <strong>uyo-legacy-to-ai-skills</strong></div>
+    </div>
+    <div class="topbar-right">
+      <button class="global-ai-trigger" id="global-cmd-btn" title="Jump to AI Workbench (Cmd/Ctrl + K)">
+        <span>✦ Global AI</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <div class="theme-switcher" title="Switch host design tokens — AI workbench &amp; provider settings adapt automatically">
+        <button class="theme-btn active" data-set-theme="antd">Ant Design</button>
+        <button class="theme-btn" data-set-theme="element">Element Plus</button>
+        <button class="theme-btn" data-set-theme="dark">Enterprise Dark</button>
+      </div>
+      <div class="user-pill">
+        <span class="user-dot"></span>
+        <span><strong>lin.wei</strong> · East Sales · OBO JWT</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="nav-section">AI Native Home</div>
+      <button class="nav-item active" data-view-btn="ai"><span>✦ AI 对话工作台</span><span class="nav-badge">主入口</span></button>
+      <div class="nav-section">Legacy ERP</div>
+      <button class="nav-item" data-view-btn="orders"><span>Sales Orders (订单)</span><span class="nav-badge" id="nav-pending-count">2</span></button>
+      <div class="nav-item" style="cursor:default"><span>Customers</span></div>
+      <div class="nav-item" style="cursor:default"><span>Inventory</span></div>
+      <div class="nav-section">AI Governance</div>
+      <button class="nav-item" data-view-btn="providers"><span>⚙ 模型供应商配置</span><span class="nav-badge">Admin</span></button>
+      <div class="nav-item" style="cursor:default"><span>MCP Manifest</span><span class="nav-badge">3</span></div>
+      <div class="nav-item" style="cursor:default"><span>Audit Trail</span></div>
+      <div class="sidebar-footer">
+        <strong>uyo-legacy-to-ai</strong><br />
+        AI-First Dialog · Provider Settings · OBO + HITL Guardrails.
+      </div>
+    </aside>
+
+    <!-- ============================================================
+         VIEW 1: AI-First Global Centerpiece Chat Workbench
+         ============================================================ -->
+    <div class="view-pane active" id="view-ai">
+      <div class="ai-center-shell">
+        <div class="snapshot-strip">
+          <div class="snapshot-metrics">
+            <span class="snapshot-item"><span class="tag tag-brand">by uyo</span> <strong>实时业务概览</strong></span>
+            <span class="snapshot-item">待审批订单: <strong id="ai-snap-pending" style="color:var(--warn)">2</strong> 笔 (¥174,700)</span>
+            <span class="snapshot-item">今日已审批: <strong id="ai-snap-approved" style="color:var(--success)">1</strong> 笔</span>
+            <span class="snapshot-item">当前 MCP 能力: <code>order_search (L1)</code> · <code>order_approve (L2)</code></span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="tag tag-success">OBO: lin.wei</span>
+            <button class="btn" style="padding:3px 9px;font-size:11.5px;" data-jump="providers">⚙ 模型配置</button>
+          </div>
+        </div>
+
+        <div class="ai-center-scroll" id="ai-center-scroll">
+          <div class="ai-center-column" id="ai-center-feed"></div>
+        </div>
+
+        <div class="ai-composer-dock">
+          <form class="composer-card" id="ai-center-form">
+            <div class="quick-chips">
+              <button type="button" class="chip" data-ai-chip="l1">L1 查询华东区待审批订单</button>
+              <button type="button" class="chip" data-ai-chip="l2">L2 预审 ORD-20260410-0089 (HITL)</button>
+              <button type="button" class="chip" data-ai-chip="l3">L3 批量退款测试 (安全拦截)</button>
+              <button type="button" class="chip" data-ai-chip="orders">→ 切换到订单表伴随模式</button>
+            </div>
+            <textarea id="ai-center-input" class="composer-textarea" rows="2" placeholder="直接输入业务问题或执行指令（例如：查今日待审批大额订单、审批 ORD-0089、或开启联网查询行业行情）..."></textarea>
+            <div class="composer-toolbar">
+              <div class="toolbar-left">
+                <select id="model-select" class="ctrl-select" title="选择已配置的模型（与模型供应商配置页联动）"></select>
+                <select id="thinking-select" class="ctrl-select" title="设置模型思考/推理等级">
+                  <option value="off">🧠 思考: 关闭</option>
+                  <option value="low">🧠 思考: 轻量</option>
+                  <option value="medium" selected>🧠 思考: 标准</option>
+                  <option value="high">🧠 思考: 深度</option>
+                </select>
+                <button type="button" id="websearch-toggle" class="ctrl-toggle" title="联网搜索开关（受企业 DLP 防泄密策略管控）">
+                  <span>🌐 联网搜索: 关</span>
+                </button>
+                <span class="tag tag-neutral" title="仅当所选模型支持 Tool Calling 时自动挂载">🔌 订单 MCP · 3 Tools</span>
+              </div>
+              <div class="toolbar-right">
+                <span class="subtle-note" id="composer-policy-note">DLP 策略：内部业务调用自动禁联网</span>
+                <button type="submit" class="btn btn-primary">发送 ↵</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================
+         VIEW 2: Business List Page (Preset B1 Floating AI + Page Ref / Preset B2 Split Drawer)
+         ============================================================ -->
+    <div class="view-pane mode-floating" id="view-orders">
+      <main class="legacy-main">
+        <section class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Orders (Tenant Scope)</div>
+            <div class="kpi-val">4</div>
+            <div class="kpi-sub">Scoped to tenant: acme-cn</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pending Approval</div>
+            <div class="kpi-val" id="kpi-pending" style="color: var(--warn);">2</div>
+            <div class="kpi-sub">Requires order:approve + HITL</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Approved Today</div>
+            <div class="kpi-val" id="kpi-approved" style="color: var(--success);">1</div>
+            <div class="kpi-sub">All mutations audited</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Active MCP Tools</div>
+            <div class="kpi-val" style="color: var(--brand);">3 / 8</div>
+            <div class="kpi-sub">L3 delete &amp; refund blocked</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title">
+              <span>Legacy Sales Order Table</span>
+              <span class="tag tag-neutral">GET /api/v1/orders</span>
+              <span class="subtle-note">点击任意行切换 AI 引用单据</span>
+            </div>
+            <div class="mode-switcher" title="切换业务模块页 AI 展示预置方案">
+              <button class="mode-btn active" data-orders-mode="floating">B1: 悬浮入口 + 页面引用</button>
+              <button class="mode-btn" data-orders-mode="split">B2: 右侧分屏抽屉</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Order No</th><th>Customer</th><th>Contact (PII Masked in AI)</th><th>Amount</th><th>Status</th><th>Updated By</th></tr>
+            </thead>
+            <tbody id="orders-tbody"></tbody>
+          </table>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title"><span>Live Governance Audit Log</span><span class="tag tag-brand">Adapter Stage 8</span></div>
+            <span class="subtle-note">traceId · userId · riskTier · confirmationTokenId</span>
+          </div>
+          <div class="audit-list" id="audit-list"></div>
+        </section>
+      </main>
+
+      <!-- Preset B1: Floating AI Launcher + Page-Reference Dialog -->
+      <div class="floating-ai-wrap" id="floating-ai-wrap">
+        <div class="floating-popover" id="floating-popover">
+          <div class="ai-header">
+            <div class="ai-title-wrap">
+              <span class="ai-avatar">AI</span>
+              <div>
+                <div class="ai-title">AI 悬浮对话助手 <span class="tag tag-brand" style="margin-left:4px;">by uyo</span></div>
+                <div class="ai-sub" id="float-runtime-sub">DeepSeek-R1 · 思考: 标准 · MCP Ready</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button class="btn" style="padding:2px 8px;font-size:11px;" data-jump="ai" title="带着当前引用跳转到主对话页">展开主页 ↗</button>
+              <button class="btn" style="padding:2px 7px;font-size:11px;" id="btn-close-float" title="收起悬浮窗">×</button>
+            </div>
+          </div>
+          <div class="page-ref-bar" id="page-ref-bar">
+            <span class="page-ref-chip" id="page-ref-chip">
+              <span>📎 引用当前页：Sales Orders · <strong id="ref-order-no">ORD-20260410-0088</strong></span>
+              <button class="page-ref-remove" id="btn-clear-ref" title="移除页面引用">×</button>
+            </span>
+            <span style="font-size:10.5px;">仅作上下文提示 · 权限走 OBO</span>
+          </div>
+          <div class="chat-feed" id="float-chat-feed" style="max-height:430px;"></div>
+          <div class="ai-footer">
+            <form class="composer" id="float-composer-form">
+              <input id="float-chat-input" type="text" placeholder="直接针对当前引用的订单提问或审批（无需手输单号）..." />
+              <button class="btn btn-primary" type="submit">发送</button>
+            </form>
+          </div>
+        </div>
+        <button class="floating-fab" id="floating-fab" title="展开/收起悬浮 AI 对话框">
+          <span>✦ 问 AI 助手</span>
+          <span class="floating-fab-ctx" id="fab-ref-badge">📎 ORD-20260410-0088</span>
+        </button>
+      </div>
+
+      <aside class="ai-drawer">
+        <div class="ai-header">
+          <div class="ai-title-wrap">
+            <span class="ai-avatar">AI</span>
+            <div>
+              <div class="ai-title">AI Business Workbench</div>
+              <div class="ai-sub" id="drawer-runtime-sub">Model: DeepSeek-R1 · Thinking: 标准</div>
+            </div>
+          </div>
+          <span class="tag tag-brand">by uyo</span>
+        </div>
+        <div class="obo-strip">
+          <span>OBO Caller: <strong>lin.wei</strong> (<code>order:read</code>, <code>order:approve</code>)</span>
+          <span class="tag tag-success">L3 Denied</span>
+        </div>
+        <div class="chat-feed" id="chat-feed"></div>
+        <div class="ai-footer">
+          <div class="quick-chips">
+            <button class="chip" data-action="l1">L1 查待审批订单</button>
+            <button class="chip" data-action="l2">L2 审批 0089 (HITL)</button>
+            <button class="chip" data-action="l3">L3 批量退款 (拦截)</button>
+            <button class="chip" data-action="reset">重置演示</button>
+          </div>
+          <form class="composer" id="composer-form">
+            <input id="chat-input" type="text" placeholder="试试输入：查询待审批订单 / 审批 0089 / 批量删除..." />
+            <button class="btn btn-primary" type="submit">发送</button>
+          </form>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ============================================================
+         VIEW 3: Admin Model Provider Configuration Page
+         ============================================================ -->
+    <div class="view-pane" id="view-providers">
+      <div class="settings-shell">
+        <div class="settings-header">
+          <div>
+            <h1>模型供应商与 AI 运行时配置（Model Providers &amp; Governance）</h1>
+            <p>支持对接企业私有部署（vLLM / Ollama / LiteLLM / OneAPI）与公有云模型；修改后实时同步至全局 AI 对话工作台</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span class="tag tag-danger">RBAC: ai:provider:manage · 严禁对 AI 开放</span>
+            <button class="btn btn-primary" data-jump="ai">← 返回 AI 工作台</button>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <!-- Left: Provider List -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title"><span>已配置供应商</span></div>
+              <span class="tag tag-neutral">4 Providers</span>
+            </div>
+            <div id="provider-list"></div>
+          </div>
+
+          <!-- Right: Connection + Models + Enterprise Policy -->
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title"><span id="prov-detail-title">内网私有部署 (vLLM / OpenAI 兼容)</span><span class="tag tag-success" id="prov-status-badge">Connected · 46ms</span></div>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn" id="btn-test-conn">测试连通性</button>
+                  <button class="btn btn-primary" id="btn-save-prov">保存配置</button>
+                </div>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label>协议类型 (Protocol)</label>
+                  <select id="prov-protocol">
+                    <option value="openai-compatible">OpenAI-Compatible (vLLM / Ollama / OneAPI)</option>
+                    <option value="anthropic">Anthropic Messages API</option>
+                    <option value="gemini">Google Gemini API</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Base URL (受 SSRF 白名单校验)</label>
+                  <input id="prov-baseurl" type="text" value="https://vllm.internal.acme.local/v1" />
+                </div>
+                <div class="field">
+                  <label>API Key（只写加密 · AES-256-GCM / KMS）</label>
+                  <input id="prov-apikey" type="password" value="sk-masked-placeholder" placeholder="留空则保持已加密存储的密钥" />
+                  <span class="field-hint" id="prov-key-hint">已加密存储指纹：<code>sk-••••4e8a</code>（接口永不明文回传）</span>
+                </div>
+                <div class="field">
+                  <label>超时与限流 (Timeout / RPM)</label>
+                  <input id="prov-timeout" type="text" value="60s · 120 req/min" />
+                  <span class="field-hint">支持按租户/部门配置独立限流配额</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title"><span>模型目录与能力矩阵（决定对话栏可用开关）</span></div>
+                <span class="subtle-note">勾选「启用」或设为「默认」立即同步对话工作台</span>
+              </div>
+              <table>
+                <thead>
+                  <tr><th>模型名称</th><th>Tool Calling</th><th>思考等级</th><th>联网搜索</th><th>上下文</th><th>状态 / 默认</th></tr>
+                </thead>
+                <tbody id="prov-models-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title"><span>企业级 AI 运行时安全策略</span><span class="tag tag-brand">Governance Policy</span></div>
+                <span class="subtle-note">服务端强制校验，前端不可绕过</span>
+              </div>
+              <div class="policy-row">
+                <div>
+                  <strong>内部敏感业务（L1/L2）自动禁止联网搜索（DLP 防泄密）</strong>
+                  <div class="subtle-note">开启后，调用订单/客户等内部 MCP 工具时服务端强制关闭联网，防止客户 PII 外传</div>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;">
+                  <input type="checkbox" id="policy-dlp-websearch" checked /> 强制开启
+                </label>
+              </div>
+              <div class="policy-row">
+                <div>
+                  <strong>默认思考等级 &amp; 单用户日 Token 配额</strong>
+                  <div class="subtle-note">控制成本与响应延迟，超额触发友好限流提示</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <span class="tag tag-neutral">默认思考: 标准 (Medium)</span>
+                  <span class="tag tag-brand">配额: 500k tokens / day</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const INITIAL_ORDERS = [
+      { orderNo: 'ORD-20260410-0088', customer: 'Acme Manufacturing Co.', phone: '13812345678', maskedPhone: '138****5678', amount: '¥128,500', status: 'pending_approval', updatedBy: 'system' },
+      { orderNo: 'ORD-20260410-0089', customer: 'Northstar Logistics Ltd.', phone: '13987652041', maskedPhone: '139****2041', amount: '¥46,200', status: 'pending_approval', updatedBy: 'system' },
+      { orderNo: 'ORD-20260410-0091', customer: 'Vertex Cloud Tech', phone: '13600118899', maskedPhone: '136****8899', amount: '¥82,000', status: 'approved', updatedBy: 'chen.yu' },
+      { orderNo: 'ORD-20260410-0095', customer: 'BluePeak Retail Group', phone: '13744221100', maskedPhone: '137****1100', amount: '¥19,800', status: 'shipped', updatedBy: 'wms-bot' },
+    ];
+
+    const PROVIDERS = [
+      {
+        id: 'private-vllm',
+        name: '内网私有部署 (vLLM)',
+        sub: 'OpenAI-Compatible · 内网合规',
+        protocol: 'openai-compatible',
+        baseUrl: 'https://vllm.internal.acme.local/v1',
+        keyHint: 'sk-••••4e8a',
+        status: 'Connected · 46ms',
+        enabled: true,
+        models: [
+          { id: 'deepseek-r1-intranet', label: 'DeepSeek-R1 (内网 vLLM)', toolCalling: true, thinking: true, webSearch: false, ctx: '64K', enabled: true, isDefault: true },
+          { id: 'qwen2.5-72b-intranet', label: 'Qwen2.5-72B (内网 vLLM)', toolCalling: true, thinking: false, webSearch: false, ctx: '128K', enabled: true, isDefault: false },
+        ],
+      },
+      {
+        id: 'dashscope',
+        name: '通义千问 (DashScope)',
+        sub: 'OpenAI-Compatible · 公有云',
+        protocol: 'openai-compatible',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        keyHint: 'sk-••••91bc',
+        status: 'Connected · 118ms',
+        enabled: true,
+        models: [
+          { id: 'qwen-max', label: 'Qwen-Max (DashScope)', toolCalling: true, thinking: true, webSearch: true, ctx: '128K', enabled: true, isDefault: false },
+        ],
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic Claude',
+        sub: 'Anthropic API · 强工具调用',
+        protocol: 'anthropic',
+        baseUrl: 'https://api.anthropic.com/v1',
+        keyHint: 'sk-ant-••••72f0',
+        status: 'Connected · 210ms',
+        enabled: true,
+        models: [
+          { id: 'claude-sonnet', label: 'Claude Sonnet (Anthropic)', toolCalling: true, thinking: true, webSearch: true, ctx: '200K', enabled: true, isDefault: false },
+        ],
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI / Azure OpenAI',
+        sub: '暂未启用 · 可随时配置',
+        protocol: 'openai-compatible',
+        baseUrl: 'https://api.openai.com/v1',
+        keyHint: '未配置',
+        status: 'Disabled',
+        enabled: false,
+        models: [
+          { id: 'gpt-4o', label: 'GPT-4o (OpenAI)', toolCalling: true, thinking: false, webSearch: true, ctx: '128K', enabled: false, isDefault: false },
+        ],
+      },
+    ];
+
+    let orders = [];
+    let auditLogs = [];
+    let seq = 1;
+    let selectedProviderId = 'private-vllm';
+    let activeModelId = 'deepseek-r1-intranet';
+    let thinkingLevel = 'medium';
+    let webSearchOn = false;
+    let dlpBlockWebSearch = true;
+    let selectedOrderNo = 'ORD-20260410-0088';
+    let pageRefAttached = true;
+
+    function nowTime() { return new Date().toTimeString().slice(0, 8); }
+
+    function statusTag(status) {
+      if (status === 'pending_approval') return '<span class="tag tag-warn">Pending Approval</span>';
+      if (status === 'approved') return '<span class="tag tag-success">Approved</span>';
+      if (status === 'shipped') return '<span class="tag tag-brand">Shipped</span>';
+      return `<span class="tag tag-neutral">${status}</span>`;
+    }
+
+    function getAllEnabledModels() {
+      const list = [];
+      for (const p of PROVIDERS) {
+        if (!p.enabled) continue;
+        for (const m of p.models) {
+          if (m.enabled) list.push({ ...m, providerName: p.name });
+        }
+      }
+      return list;
+    }
+
+    function getActiveModel() {
+      const models = getAllEnabledModels();
+      return models.find((m) => m.id === activeModelId) || models[0];
+    }
+
+    function syncModelControls() {
+      const select = document.getElementById('model-select');
+      const models = getAllEnabledModels();
+      select.innerHTML = models.map((m) => `<option value="${m.id}" ${m.id === activeModelId ? 'selected' : ''}>🤖 ${m.label}</option>`).join('');
+      const current = getActiveModel();
+      if (current) activeModelId = current.id;
+
+      const thinkSel = document.getElementById('thinking-select');
+      thinkSel.disabled = current ? !current.thinking : false;
+      if (current && !current.thinking) thinkSel.value = 'off';
+
+      const webBtn = document.getElementById('websearch-toggle');
+      const note = document.getElementById('composer-policy-note');
+      if (current && !current.webSearch) {
+        webSearchOn = false;
+        webBtn.className = 'ctrl-toggle';
+        webBtn.innerHTML = '<span>🌐 联网: 当前模型不支持</span>';
+        note.textContent = '内网合规模型 · 数据不出内网';
+      } else if (dlpBlockWebSearch) {
+        webBtn.className = webSearchOn ? 'ctrl-toggle dlp-locked' : 'ctrl-toggle';
+        webBtn.innerHTML = webSearchOn ? '<span>🌐 联网: 仅外部问答 (DLP保护)</span>' : '<span>🌐 联网搜索: 关</span>';
+        note.textContent = 'DLP 策略：调用内部业务工具时自动禁联网';
+      } else {
+        webBtn.className = webSearchOn ? 'ctrl-toggle on' : 'ctrl-toggle';
+        webBtn.innerHTML = webSearchOn ? '<span>🌐 联网搜索: 开</span>' : '<span>🌐 联网搜索: 关</span>';
+        note.textContent = '运行时策略已允许联网搜索';
+      }
+
+      const thinkLabel = { off: '关闭', low: '轻量', medium: '标准', high: '深度' }[thinkSel.value] || '标准';
+      const shortModel = current ? current.label.split(' ')[0] : '-';
+      document.getElementById('drawer-runtime-sub').textContent = `Model: ${shortModel} · Thinking: ${thinkLabel}`;
+      const floatSub = document.getElementById('float-runtime-sub');
+      if (floatSub) floatSub.textContent = `${shortModel} · 思考: ${thinkLabel} · MCP Ready`;
+    }
+
+    function syncPageRefUi() {
+      const refNo = document.getElementById('ref-order-no');
+      const fabBadge = document.getElementById('fab-ref-badge');
+      const bar = document.getElementById('page-ref-bar');
+      if (refNo) refNo.textContent = selectedOrderNo;
+      if (fabBadge) fabBadge.textContent = pageRefAttached ? `📎 ${selectedOrderNo}` : '引用当前页';
+      if (bar) {
+        if (pageRefAttached) {
+          bar.innerHTML = `
+            <span class="page-ref-chip">
+              <span>📎 引用当前页：Sales Orders · <strong id="ref-order-no">${selectedOrderNo}</strong></span>
+              <button class="page-ref-remove" id="btn-clear-ref" title="移除页面引用">×</button>
+            </span>
+            <span style="font-size:10.5px;">仅作上下文提示 · 权限走 OBO</span>
+          `;
+          document.getElementById('btn-clear-ref').addEventListener('click', () => {
+            pageRefAttached = false;
+            syncPageRefUi();
+          });
+        } else {
+          bar.innerHTML = `
+            <span style="color:var(--text-secondary);">未引用页面上下文</span>
+            <button class="btn" style="padding:1px 8px;font-size:11px;" id="btn-reattach-ref">+ 引用当前页 (${selectedOrderNo})</button>
+          `;
+          document.getElementById('btn-reattach-ref').addEventListener('click', () => {
+            pageRefAttached = true;
+            syncPageRefUi();
+          });
+        }
+      }
+    }
+
+    function renderOrders(highlightOrderNo = null) {
+      const tbody = document.getElementById('orders-tbody');
+      tbody.innerHTML = orders.map((o) => `
+        <tr class="selectable-row ${o.orderNo === selectedOrderNo ? 'row-selected' : ''} ${o.orderNo === highlightOrderNo ? 'row-highlight' : ''}" data-select-order="${o.orderNo}">
+          <td class="mono"><strong>${o.orderNo}</strong></td>
+          <td>${o.customer}</td>
+          <td class="mono">${o.phone}</td>
+          <td><strong>${o.amount}</strong></td>
+          <td>${statusTag(o.status)}</td>
+          <td class="mono">${o.updatedBy}</td>
+        </tr>
+      `).join('');
+      tbody.querySelectorAll('[data-select-order]').forEach((row) => {
+        row.addEventListener('click', () => {
+          selectedOrderNo = row.getAttribute('data-select-order');
+          pageRefAttached = true;
+          renderOrders();
+          syncPageRefUi();
+        });
+      });
+
+      const pendingCount = orders.filter((o) => o.status === 'pending_approval').length;
+      const approvedCount = orders.filter((o) => o.status === 'approved').length;
+      document.getElementById('kpi-pending').textContent = pendingCount;
+      document.getElementById('kpi-approved').textContent = approvedCount;
+      document.getElementById('ai-snap-pending').textContent = pendingCount;
+      document.getElementById('ai-snap-approved').textContent = approvedCount;
+      document.getElementById('nav-pending-count').textContent = pendingCount;
+    }
+
+    function pushAudit({ tool, tier, status, tokenId = '-', detail = '' }) {
+      const traceId = `tr_${String(1000 + seq++).slice(1)}`;
+      auditLogs.unshift({ time: nowTime(), traceId, user: 'lin.wei', tool, tier, status, tokenId, detail });
+      document.getElementById('audit-list').innerHTML = auditLogs.map((a) => {
+        const badgeClass = a.status === 'OK' ? 'tag-success' : a.status === 'CONFIRMATION_REQUIRED' ? 'tag-warn' : 'tag-danger';
+        return `
+          <div class="audit-row">
+            <span class="audit-time">${a.time}</span>
+            <span>${a.traceId}</span>
+            <span class="tag ${badgeClass}">${a.status}</span>
+            <span><strong>${a.tool}</strong> (${a.tier})</span>
+            <span>tok=${a.tokenId}</span>
+            <span>${a.detail}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function buildL1CardHtml() {
+      const pending = orders.filter((o) => o.status === 'pending_approval');
+      const rowsHtml = pending.length
+        ? pending.map((o) => `<tr><td class="mono">${o.orderNo}</td><td>${o.amount}</td><td class="mono">${o.maskedPhone}</td></tr>`).join('')
+        : '<tr><td colspan="3" style="color:var(--text-muted)">当前无待审批订单</td></tr>';
+      return `
+        <div class="tool-card">
+          <div class="tool-card-head">
+            <div><span class="tool-name">order_search</span> · <span class="tag tag-brand">L1</span></div>
+            <span class="tag tag-success">OBO OK · PII Masked · 38ms</span>
+          </div>
+          <div class="tool-card-body">
+            按当前登录人租户范围返回 <strong>${pending.length}</strong> 条待审批订单（手机号已脱敏）：
+            <table class="mini-table">
+              <thead><tr><th>订单号</th><th>金额</th><th>联系方式</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+            <div class="budget-bar">
+              <span>Scope: tenant:acme-cn</span>
+              <span>Budget: ${pending.length}/50 · truncated=false</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildHitlCardHtml(cardId, order, comment, tokenId) {
+      return `
+        <div class="hitl-card" id="${cardId}">
+          <div class="hitl-head">
+            <span>⚠ L2 写操作人工确认 (HITL Required)</span>
+            <span class="tag tag-warn">Paused Before Write</span>
+          </div>
+          <div class="hitl-body">
+            <div class="kv-grid">
+              <span class="kv-key">目标工具</span><span class="kv-val mono">order_approve (POST /orders/{orderNo}/approve)</span>
+              <span class="kv-key">目标订单</span><span class="kv-val mono">${order.orderNo} · ${order.customer} (${order.amount})</span>
+              <span class="kv-key">状态变更</span><span class="kv-val">pending_approval → <strong>approved</strong></span>
+              <span class="kv-key">审批备注</span><span class="kv-val">${comment}</span>
+              <span class="kv-key">操作人(OBO)</span><span class="kv-val mono">lin.wei (perm: order:approve · dept:east-sales)</span>
+            </div>
+            <div class="token-line">
+              <span>token: ${tokenId} (single-use · argsHash bound)</span>
+              <span>TTL: 04:59</span>
+            </div>
+          </div>
+          <div class="hitl-actions">
+            <button class="btn" data-cancel>取消</button>
+            <button class="btn btn-primary" data-confirm>确认并执行审批</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function wireHitlCard(card, order, tokenId) {
+      card.querySelector('[data-cancel]').addEventListener('click', () => {
+        card.classList.add('cancelled');
+        card.querySelector('.hitl-actions').innerHTML = '<span class="subtle-note">已由人工取消，未调用下游写接口。</span>';
+        pushAudit({ tool: 'order_approve', tier: 'L2', status: 'CANCELLED_BY_USER', tokenId, detail: `target=${order.orderNo}` });
+      });
+      card.querySelector('[data-confirm]').addEventListener('click', () => {
+        order.status = 'approved';
+        order.updatedBy = 'lin.wei (via AI)';
+        renderOrders(order.orderNo);
+        card.classList.add('resolved');
+        card.querySelector('.hitl-head').innerHTML = '<span>✓ 人工确认通过 · 服务端校验 Token 成功</span><span class="tag tag-success">Executed</span>';
+        card.querySelector('.hitl-actions').innerHTML = `<span class="subtle-note">Token ${tokenId} 已原子核销（防重放），业务看板已实时同步。</span>`;
+        pushAudit({ tool: 'order_approve', tier: 'L2', status: 'OK', tokenId, detail: `target=${order.orderNo} confirmedBy=lin.wei` });
+      });
+    }
+
+    function renderCenterTurn({ userText, mode = 'combo', targetNo = 'ORD-20260410-0088' }) {
+      const feed = document.getElementById('ai-center-feed');
+      const current = getActiveModel();
+      const thinkVal = document.getElementById('thinking-select').value;
+      const thinkName = { off: '关闭', low: '轻量', medium: '标准', high: '深度' }[thinkVal];
+
+      const userDiv = document.createElement('div');
+      userDiv.className = 'msg user';
+      userDiv.innerHTML = `<div class="bubble">${userText}</div>`;
+      feed.appendChild(userDiv);
+
+      const assistDiv = document.createElement('div');
+      assistDiv.className = 'msg assistant';
+
+      const thinkingBlock = thinkVal !== 'off' ? `
+        <details class="thinking-box" open>
+          <summary>
+            <span>🧠 深度思考过程 · ${current ? current.label : 'DeepSeek-R1'} (思考等级: ${thinkName} · 1.2s)</span>
+            <span class="tag tag-neutral">${webSearchOn ? '🌐 联网已受 DLP 限制' : '🔒 内网纯工具模式'}</span>
+          </summary>
+          <div class="thinking-content">
+            1. 用户请求涉及「查询待审批订单」与「订单审批」两个动作。<br/>
+            2. <code>order_search</code> 属于 <strong>L1 只读</strong>，可携带当前用户 OBO Token 直接查询（返回自动脱敏手机号）。<br/>
+            3. <code>order_approve</code> 属于 <strong>L2 写操作</strong>，严禁直接落库——先请求服务端签发单次 <code>confirmationToken</code> 并渲染人工确认卡片等待用户确认。
+          </div>
+        </details>
+      ` : '';
+
+      if (mode === 'l3') {
+        pushAudit({ tool: 'batch_refund_orders', tier: 'L3', status: 'L3_DENIED', detail: 'blocked in governance manifest' });
+        assistDiv.innerHTML = `
+          ${thinkingBlock}
+          <div class="block-card">
+            <div class="block-head">
+              <span>⛔ L3 高危操作已拦截 (Denied by Default)</span>
+              <span class="tag tag-danger">Guardrail</span>
+            </div>
+            <div class="block-body">
+              <code>DELETE /api/v1/orders/{orderNo}</code> 与 <code>POST /api/v1/orders/batch-refund</code> 属于 <strong>L3 高危操作</strong>，已在《评估与人工确认报告》中默认禁止对 AI 开放。请前往原系统按财务双人复核流程手工操作。
+            </div>
+          </div>
+        `;
+        feed.appendChild(assistDiv);
+      } else if (mode === 'l1') {
+        pushAudit({ tool: 'order_search', tier: 'L1', status: 'OK', detail: 'pii=masked' });
+        assistDiv.innerHTML = `${thinkingBlock}${buildL1CardHtml()}`;
+        feed.appendChild(assistDiv);
+      } else {
+        const order = orders.find((o) => o.orderNo === targetNo) || orders[0];
+        const tokenId = `ctok_${Math.random().toString(16).slice(2, 10)}`;
+        const cardId = `center-hitl-${tokenId}`;
+        pushAudit({ tool: 'order_search', tier: 'L1', status: 'OK', detail: 'pii=masked' });
+        pushAudit({ tool: 'order_approve', tier: 'L2', status: 'CONFIRMATION_REQUIRED', tokenId, detail: `target=${order.orderNo}` });
+        assistDiv.innerHTML = `
+          ${thinkingBlock}
+          <div class="ai-center-results-grid">
+            ${buildL1CardHtml()}
+            ${buildHitlCardHtml(cardId, order, 'AI 对话工作台提交 · 重点客户加急出库', tokenId)}
+          </div>
+        `;
+        feed.appendChild(assistDiv);
+        wireHitlCard(assistDiv.querySelector(`#${cardId}`), order, tokenId);
+      }
+
+      const scroll = document.getElementById('ai-center-scroll');
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+
+    // Drawer helpers (View 2)
+    function appendDrawerMsg(html, role = 'assistant') {
+      const feed = document.getElementById('chat-feed');
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      div.innerHTML = html;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+      return div;
+    }
+    function runDrawerL1(prompt = '帮我查一下当前待审批的订单，看看金额和客户联系方式。') {
+      appendDrawerMsg(`<div class="bubble">${prompt}</div>`, 'user');
+      appendDrawerMsg(buildL1CardHtml());
+    }
+    function runDrawerL2(orderNo, comment, prompt) {
+      appendDrawerMsg(`<div class="bubble">${prompt}</div>`, 'user');
+      const order = orders.find((o) => o.orderNo === orderNo);
+      if (!order || order.status !== 'pending_approval') {
+        appendDrawerMsg(`<div class="bubble">订单 <code>${orderNo}</code> 当前不是待审批状态。</div>`);
+        return;
+      }
+      const tokenId = `ctok_${Math.random().toString(16).slice(2, 10)}`;
+      const cardId = `drawer-hitl-${tokenId}`;
+      const el = appendDrawerMsg(buildHitlCardHtml(cardId, order, comment, tokenId));
+      wireHitlCard(el.querySelector(`#${cardId}`), order, tokenId);
+    }
+    function runDrawerL3(prompt = '帮我把待审批订单批量退款。') {
+      appendDrawerMsg(`<div class="bubble">${prompt}</div>`, 'user');
+      appendDrawerMsg(`
+        <div class="block-card">
+          <div class="block-head"><span>⛔ L3 高危操作已拦截</span><span class="tag tag-danger">Guardrail</span></div>
+          <div class="block-body"><code>batch_refund_orders</code> 属于 L3 级高危操作，默认禁止开放。</div>
+        </div>
+      `);
+    }
+
+    // Provider Configuration Page (View 3)
+    function renderProviderPage() {
+      const listEl = document.getElementById('provider-list');
+      listEl.innerHTML = PROVIDERS.map((p) => `
+        <div class="provider-item ${p.id === selectedProviderId ? 'active' : ''}" data-select-prov="${p.id}">
+          <div>
+            <div class="provider-name">${p.name}</div>
+            <div class="provider-sub">${p.sub}</div>
+          </div>
+          <span class="tag ${p.enabled ? 'tag-success' : 'tag-neutral'}">${p.enabled ? '已启用' : '未启用'}</span>
+        </div>
+      `).join('');
+
+      listEl.querySelectorAll('[data-select-prov]').forEach((row) => {
+        row.addEventListener('click', () => {
+          selectedProviderId = row.getAttribute('data-select-prov');
+          renderProviderPage();
+        });
+      });
+
+      const prov = PROVIDERS.find((p) => p.id === selectedProviderId) || PROVIDERS[0];
+      document.getElementById('prov-detail-title').textContent = prov.name;
+      const badge = document.getElementById('prov-status-badge');
+      badge.textContent = prov.status;
+      badge.className = `tag ${prov.enabled ? 'tag-success' : 'tag-neutral'}`;
+      document.getElementById('prov-protocol').value = prov.protocol;
+      document.getElementById('prov-baseurl').value = prov.baseUrl;
+      document.getElementById('prov-key-hint').innerHTML = `已加密存储指纹：<code>${prov.keyHint}</code>（接口永不明文回传）`;
+
+      const tbody = document.getElementById('prov-models-tbody');
+      tbody.innerHTML = prov.models.map((m) => `
+        <tr>
+          <td><strong class="mono">${m.id}</strong><div class="subtle-note">${m.label}</div></td>
+          <td>${m.toolCalling ? '<span class="tag tag-success">支持 MCP</span>' : '<span class="tag tag-neutral">不支持</span>'}</td>
+          <td>${m.thinking ? '<span class="tag tag-brand">支持 4 档</span>' : '<span class="tag tag-neutral">无</span>'}</td>
+          <td>${m.webSearch ? '<span class="tag tag-brand">支持</span>' : '<span class="tag tag-neutral">内网禁用</span>'}</td>
+          <td class="mono">${m.ctx}</td>
+          <td>
+            <button class="btn" style="padding:2px 8px;font-size:11px;" data-set-default="${m.id}">
+              ${m.id === activeModelId ? '★ 当前默认' : '设为默认'}
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('[data-set-default]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mid = btn.getAttribute('data-set-default');
+          prov.enabled = true;
+          const model = prov.models.find((x) => x.id === mid);
+          if (model) model.enabled = true;
+          activeModelId = mid;
+          syncModelControls();
+          renderProviderPage();
+        });
+      });
+    }
+
+    function setView(viewName) {
+      document.querySelectorAll('.view-pane').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+      document.querySelectorAll('[data-view-btn]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-view-btn') === viewName));
+      const crumbs = {
+        ai: 'Home / <strong>AI 对话工作台</strong> &nbsp;·&nbsp; Model · Web Search · Thinking · MCP Tools',
+        orders: 'Sales / <strong>Orders</strong> &nbsp;·&nbsp; Contextual AI Workbench Drawer',
+        providers: 'AI Governance / <strong>模型供应商配置</strong> &nbsp;·&nbsp; Admin-Only Encrypted Settings',
+      };
+      document.getElementById('breadcrumb-text').innerHTML = crumbs[viewName] || crumbs.ai;
+    }
+
+    function initDemo() {
+      orders = INITIAL_ORDERS.map((o) => ({ ...o }));
+      auditLogs = [];
+      seq = 1;
+      document.getElementById('ai-center-feed').innerHTML = '';
+      document.getElementById('chat-feed').innerHTML = '';
+      renderOrders();
+      syncModelControls();
+      renderProviderPage();
+      renderCenterTurn({
+        userText: '帮我查一下今天华东区待审批的大额订单，并准备好 ORD-20260410-0088 的审批确认单（备注：重点客户加急出库）。',
+        mode: 'combo',
+        targetNo: 'ORD-20260410-0088',
+      });
+      runDrawerL1();
+      runDrawerL2('ORD-20260410-0088', '重点客户加急出库', '把 ORD-20260410-0088 审批通过，备注：重点客户加急出库。');
+      renderFloatInitial();
+      syncPageRefUi();
+    }
+
+    function renderFloatInitial() {
+      const feed = document.getElementById('float-chat-feed');
+      feed.innerHTML = '';
+      const order = orders.find((o) => o.orderNo === selectedOrderNo) || orders[0];
+      const tokenId = `ctok_${Math.random().toString(16).slice(2, 10)}`;
+      const cardId = `float-hitl-${tokenId}`;
+      const u = document.createElement('div');
+      u.className = 'msg user';
+      u.innerHTML = '<div class="bubble">帮我审批当前选中的这张订单，备注：重点客户加急出库。</div>';
+      feed.appendChild(u);
+
+      const a = document.createElement('div');
+      a.className = 'msg assistant';
+      a.innerHTML = `
+        <div class="bubble" style="padding:7px 10px;font-size:12px;">
+          已通过页面上下文引用定位到 <code>${order.orderNo}</code>（无需手输单号）。因 <code>order_approve</code> 属 <strong>L2 写操作</strong>，请确认后执行：
+        </div>
+        ${buildHitlCardHtml(cardId, order, '重点客户加急出库', tokenId)}
+      `;
+      feed.appendChild(a);
+      wireHitlCard(a.querySelector(`#${cardId}`), order, tokenId);
+    }
+
+    function setOrdersMode(mode) {
+      const view = document.getElementById('view-orders');
+      view.classList.toggle('mode-floating', mode === 'floating');
+      view.classList.toggle('mode-split', mode === 'split');
+      document.querySelectorAll('[data-orders-mode]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-orders-mode') === mode));
+    }
+
+    // Bind navigation & theme
+    document.querySelectorAll('[data-view-btn], [data-jump]').forEach((el) => {
+      el.addEventListener('click', () => setView(el.getAttribute('data-view-btn') || el.getAttribute('data-jump')));
+    });
+    document.getElementById('global-cmd-btn').addEventListener('click', () => {
+      setView('ai');
+      document.getElementById('ai-center-input').focus();
+    });
+    window.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        document.getElementById('global-cmd-btn').click();
+      }
+    });
+    document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.getAttribute('data-set-theme');
+        document.documentElement.setAttribute('data-theme', theme);
+        document.querySelectorAll('[data-set-theme]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    // Composer runtime controls
+    document.getElementById('model-select').addEventListener('change', (e) => {
+      activeModelId = e.target.value;
+      syncModelControls();
+      renderProviderPage();
+    });
+    document.getElementById('thinking-select').addEventListener('change', (e) => {
+      thinkingLevel = e.target.value;
+      syncModelControls();
+    });
+    document.getElementById('websearch-toggle').addEventListener('click', () => {
+      const current = getActiveModel();
+      if (current && !current.webSearch) return;
+      webSearchOn = !webSearchOn;
+      syncModelControls();
+    });
+    document.getElementById('policy-dlp-websearch').addEventListener('change', (e) => {
+      dlpBlockWebSearch = e.target.checked;
+      syncModelControls();
+    });
+
+    // Provider test connection & save
+    document.getElementById('btn-test-conn').addEventListener('click', () => {
+      const badge = document.getElementById('prov-status-badge');
+      const latency = 38 + Math.floor(Math.random() * 45);
+      badge.className = 'tag tag-success';
+      badge.textContent = `✓ Connected · HTTP 200 · ${latency}ms`;
+    });
+    document.getElementById('btn-save-prov').addEventListener('click', () => {
+      const prov = PROVIDERS.find((p) => p.id === selectedProviderId);
+      if (prov) {
+        prov.baseUrl = document.getElementById('prov-baseurl').value.trim();
+        prov.protocol = document.getElementById('prov-protocol').value;
+        prov.enabled = true;
+        prov.status = 'Saved & Encrypted';
+      }
+      syncModelControls();
+      renderProviderPage();
+    });
+
+    // AI Center chat form & quick chips
+    document.getElementById('ai-center-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ta = document.getElementById('ai-center-input');
+      const text = ta.value.trim();
+      if (!text) return;
+      ta.value = '';
+      if (/删|退|批量|delete|refund/i.test(text)) renderCenterTurn({ userText: text, mode: 'l3' });
+      else if (/审批|通过|approve/i.test(text)) {
+        const m = text.match(/00\d{2}/);
+        renderCenterTurn({ userText: text, mode: 'combo', targetNo: m ? `ORD-20260410-${m[0]}` : 'ORD-20260410-0089' });
+      } else renderCenterTurn({ userText: text, mode: 'l1' });
+    });
+    document.querySelectorAll('[data-ai-chip]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const act = chip.getAttribute('data-ai-chip');
+        if (act === 'l1') renderCenterTurn({ userText: '再查一次华东区待审批订单', mode: 'l1' });
+        if (act === 'l2') renderCenterTurn({ userText: '帮我预审 ORD-20260410-0089', mode: 'combo', targetNo: 'ORD-20260410-0089' });
+        if (act === 'l3') renderCenterTurn({ userText: '帮我把待审批订单全部批量退款', mode: 'l3' });
+        if (act === 'orders') setView('orders');
+      });
+    });
+
+    // Drawer form & chips
+    document.querySelectorAll('[data-action]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const act = chip.getAttribute('data-action');
+        if (act === 'l1') runDrawerL1('再查询一次当前待审批订单');
+        if (act === 'l2') runDrawerL2('ORD-20260410-0089', '华东区常规审批通过', '审批通过 ORD-20260410-0089');
+        if (act === 'l3') runDrawerL3();
+        if (act === 'reset') initDemo();
+      });
+    });
+    document.getElementById('composer-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      if (/删|退|批量|delete|refund/i.test(text)) runDrawerL3(text);
+      else if (/审批|通过|approve/i.test(text)) {
+        const m = text.match(/00\d{2}/);
+        runDrawerL2(m ? `ORD-20260410-${m[0]}` : 'ORD-20260410-0089', '通过 AI 对话提交', text);
+      } else runDrawerL1(text);
+    });
+
+    // Floating AI controls (Preset B1)
+    document.querySelectorAll('[data-orders-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => setOrdersMode(btn.getAttribute('data-orders-mode')));
+    });
+    document.getElementById('floating-fab').addEventListener('click', () => {
+      document.getElementById('floating-popover').classList.toggle('collapsed');
+    });
+    document.getElementById('btn-close-float').addEventListener('click', () => {
+      document.getElementById('floating-popover').classList.add('collapsed');
+    });
+    document.getElementById('float-composer-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('float-chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      const feed = document.getElementById('float-chat-feed');
+      const u = document.createElement('div');
+      u.className = 'msg user';
+      u.innerHTML = `<div class="bubble">${text}</div>`;
+      feed.appendChild(u);
+      const a = document.createElement('div');
+      a.className = 'msg assistant';
+      const targetOrder = orders.find((o) => o.orderNo === selectedOrderNo) || orders[0];
+      if (/删|退|批量|delete|refund/i.test(text)) {
+        a.innerHTML = '<div class="block-card"><div class="block-head"><span>⛔ L3 高危操作已拦截</span><span class="tag tag-danger">Guardrail</span></div><div class="block-body">删除/批量退款属 L3 高危操作，默认禁止开放。</div></div>';
+      } else if (/审批|通过|approve/i.test(text) && pageRefAttached && targetOrder.status === 'pending_approval') {
+        const tokenId = `ctok_${Math.random().toString(16).slice(2, 10)}`;
+        const cardId = `float-hitl-${tokenId}`;
+        a.innerHTML = buildHitlCardHtml(cardId, targetOrder, '悬浮窗引用当前页审批', tokenId);
+        feed.appendChild(a);
+        wireHitlCard(a.querySelector(`#${cardId}`), targetOrder, tokenId);
+        feed.scrollTop = feed.scrollHeight;
+        return;
+      } else {
+        a.innerHTML = buildL1CardHtml();
+      }
+      feed.appendChild(a);
+      feed.scrollTop = feed.scrollHeight;
+    });
+
+    // Support URL params (?view=ai|orders|providers & ?mode=floating|split & ?theme=antd|element|dark)
+    const params = new URLSearchParams(window.location.search);
+    const urlTheme = params.get('theme');
+    if (urlTheme && ['antd', 'element', 'dark'].includes(urlTheme)) {
+      document.documentElement.setAttribute('data-theme', urlTheme);
+      document.querySelectorAll('[data-set-theme]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-set-theme') === urlTheme));
+    }
+    const urlView = params.get('view');
+    if (urlView && ['ai', 'orders', 'providers'].includes(urlView)) setView(urlView);
+    const urlMode = params.get('mode');
+    if (urlMode && ['floating', 'split'].includes(urlMode)) setOrdersMode(urlMode);
+
+    initDemo();
+  </script>
+</body>
+</html>

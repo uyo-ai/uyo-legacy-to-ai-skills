@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "1.0.0",
+  "systemName": "order-management-system",
+  "owner": "uyo",
+  "tools": [
+    {
+      "name": "order_list_statuses",
+      "description": "List available sales order status dictionary values and labels. Read-only reference lookup.",
+      "legacyEndpoints": ["GET /api/v1/dicts/order-statuses"],
+      "riskTier": "L0",
+      "authMode": "session",
+      "requiredPermissions": [],
+      "dataScope": "public",
+      "hitl": {
+        "required": false,
+        "mode": "none",
+        "summaryFields": []
+      },
+      "isListQuery": true,
+      "outputBudget": {
+        "maxItems": 50,
+        "maxBytes": 4096
+      },
+      "piiRedactionFields": [],
+      "auditLog": false,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "order_search",
+      "description": "Search paginated sales orders within the current user's tenant scope. Use order_get_detail for full line items.",
+      "legacyEndpoints": ["GET /api/v1/orders"],
+      "riskTier": "L1",
+      "authMode": "obo_user",
+      "requiredPermissions": ["order:read"],
+      "dataScope": "tenant",
+      "hitl": {
+        "required": false,
+        "mode": "none",
+        "summaryFields": []
+      },
+      "isListQuery": true,
+      "outputBudget": {
+        "maxItems": 50,
+        "maxBytes": 16384
+      },
+      "piiRedactionFields": ["customerPhone", "customerEmail"],
+      "auditLog": true,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["draft", "pending_approval", "approved", "shipped", "closed"]
+          },
+          "keyword": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 20
+          }
+        }
+      }
+    },
+    {
+      "name": "order_approve",
+      "description": "Approve a single pending sales order. Mutates order state and requires explicit human confirmation via confirmationToken.",
+      "legacyEndpoints": ["POST /api/v1/orders/{orderNo}/approve"],
+      "riskTier": "L2",
+      "authMode": "obo_user",
+      "requiredPermissions": ["order:approve"],
+      "dataScope": "department",
+      "hitl": {
+        "required": true,
+        "mode": "confirm_card",
+        "summaryFields": ["orderNo", "comment"]
+      },
+      "isListQuery": false,
+      "outputBudget": {
+        "maxItems": 1,
+        "maxBytes": 8192
+      },
+      "piiRedactionFields": ["customerPhone"],
+      "auditLog": true,
+      "idempotent": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["orderNo"],
+        "properties": {
+          "orderNo": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 40
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "confirmationToken": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      }
+    }
+  ]
+}

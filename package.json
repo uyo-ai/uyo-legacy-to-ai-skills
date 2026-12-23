@@ -1,0 +1,35 @@
+{
+  "name": "uyo-legacy-to-ai-skills",
+  "version": "0.1.0",
+  "author": "uyo",
+  "private": true,
+  "type": "module",
+  "description": "Open-source Agent Skills suite by uyo for transforming legacy business systems into governed MCP + native-style AI workbenches.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/uyo-ai/uyo-legacy-to-ai-skills.git"
+  },
+  "homepage": "https://github.com/uyo-ai/uyo-legacy-to-ai-skills#readme",
+  "bugs": {
+    "url": "https://github.com/uyo-ai/uyo-legacy-to-ai-skills/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "skill-md",
+    "mcp",
+    "ag-ui",
+    "legacy-modernization",
+    "ai-workbench",
+    "hitl",
+    "uyo"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "validate:examples": "node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json",
+    "demo": "node examples/order-system/adapter-demo.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

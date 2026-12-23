@@ -1,0 +1,236 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hiuyo-wordmark-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hiuyo-wordmark-light.svg" />
+  <img src="./docs/assets/hiuyo-wordmark-light.svg" alt="hiuyo logo" height="52" />
+</picture>
+
+# uyo-legacy-to-ai-skills
+
+**Turn any legacy business system (ERP / CRM / OA / SaaS / Admin) into a governed AI-native business workbench — safely, non-invasively, and in your existing UI design language.**
+
+[![Author: uyo](https://img.shields.io/badge/Author-uyo-FF6B4A?style=flat-square)](https://github.com/uyo-ai)
+[![Agent Skills](https://img.shields.io/badge/Agent%20Skills-SKILL.md-FFB84D?style=flat-square)](https://skills.sh)
+[![Protocol](https://img.shields.io/badge/Protocol-MCP%20%2B%20AG--UI-10b981?style=flat-square)](https://modelcontextprotocol.io)
+[![CI](https://github.com/uyo-ai/uyo-legacy-to-ai-skills/actions/workflows/ci.yml/badge.svg)](https://github.com/uyo-ai/uyo-legacy-to-ai-skills/actions/workflows/ci.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/uyo-ai/uyo-legacy-to-ai-skills?style=flat-square&color=FFB84D)](https://github.com/uyo-ai/uyo-legacy-to-ai-skills/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/uyo-ai/uyo-legacy-to-ai-skills?style=flat-square)](https://github.com/uyo-ai/uyo-legacy-to-ai-skills/network/members)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-16a34a?style=flat-square)](./CONTRIBUTING.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
+
+[English](./README.md) · [简体中文](./README.zh-CN.md) · [Live Demo](./examples/order-system/workbench-demo.html) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
+
+<br />
+
+<img src="./docs/assets/uyo-hero-banner.png" alt="uyo-legacy-to-ai-skills Creative Hero Banner" width="100%" />
+
+</div>
+
+`uyo-legacy-to-ai-skills` (by **uyo**) is a modular, stack-agnostic suite of open **Agent Skills** (`SKILL.md` standard) that guides AI coding agents through a strict, human-gated engineering workflow:
+
+1. **Audit before coding** — Scan existing APIs/OpenAPI/controllers, classify permission & risk tiers (`L0`–`L3`), flag operations requiring Human-in-the-Loop (HITL) confirmation, estimate effort, and **stop for human sign-off**.
+2. **Standardize MCP Tools** — Consolidate noisy CRUD endpoints into coarse-grained, LLM-safe MCP tools with strict JSON Schema, output truncation/token budgets, idempotency, and self-recoverable errors.
+3. **Generate Non-Invasive Adapter Classes** — Wrap existing business APIs in a clean intermediate adapter layer with **On-Behalf-Of (OBO) user token passthrough**, RBAC & data-scope verification, PII redaction, server-side confirmation token enforcement, and audit logging. Ships templates for **TypeScript, Java (Spring Boot), Python (FastAPI/FastMCP), and Go (Gin)**.
+4. **Build a Native-Style AI Chat Workbench** — Extract your existing app's design tokens and component library (Ant Design, Element Plus, shadcn/ui, Tailwind, custom CSS variables) so the embedded AI chat drawer/page, tool execution cards, and confirmation dialogs match your system's exact visual identity.
+
+---
+
+## Why This Suite Exists
+
+Most teams trying to "add AI" to an existing business system hit the same four failures:
+- Exposing 200+ raw CRUD endpoints to an LLM → context overflow and high tool-call error rates.
+- Calling internal APIs with a shared admin API key → catastrophic RBAC bypass.
+- Letting models execute write/delete/approval endpoints without server-verified human confirmation.
+- Bolting on a generic black-and-white chat widget that clashes completely with the existing product UI.
+
+`uyo-legacy-to-ai-skills` encodes the architecture, governance gates, templates, and validation scripts directly as portable Agent Skills.
+
+---
+
+## Live Preview & Interactive Example
+
+Before generating production frontend code, **`uyo-native-ai-workbench`** enforces a **UI Style Preview Gate**: it extracts the host system's design tokens and presents host-styled previews so the user confirms **(1) Homepage / Console style (`H1`/`H2`/`H3`)** and **(2) Business Module Page style (`B1` Floating AI + Page Reference / `B2` Split Drawer / `B3` Inline Action)** first.
+
+Explore all interactive presets live in [`examples/order-system/workbench-demo.html`](./examples/order-system/workbench-demo.html):
+
+### 1. Homepage Preset (`H1`): AI-First Global Chat Workbench (Model · Thinking · Web Search · MCP)
+
+![AI-First Global Chat Workbench Preview](./docs/assets/global-ai-workbench.png)
+
+### 2. Business Module Preset (`B1` Default): Floating AI Launcher + Current Page Context Reference
+
+![Floating AI Launcher with Page Context Reference Preview](./docs/assets/business-floating-ai.png)
+
+### 3. Admin-Only Model Provider & Runtime Governance Configuration
+
+![Model Provider Configuration Preview](./docs/assets/provider-settings-preview.png)
+
+<details>
+<summary>Alternative Preset (B2 Split-Pane Drawer) &amp; Enterprise Dark Host Theme Adaptation</summary>
+
+![Native-Style AI Workbench Preview (Split-Pane Drawer)](./docs/assets/workbench-preview.png)
+
+![Native-Style AI Workbench Preview (Enterprise Dark Host Theme)](./docs/assets/workbench-theme-dark.png)
+
+</details>
+
+Try it locally with zero dependencies:
+
+```bash
+# Run the 8-stage Adapter CLI demo (OBO auth, PII redaction, HITL token, anti-replay, audit trail)
+npm run demo
+
+# Open the interactive workbench demo in your browser (supports Ant Design / Element Plus / Dark theme switching)
+open examples/order-system/workbench-demo.html
+```
+
+---
+
+## Architecture & Workflow
+
+```mermaid
+flowchart LR
+    A["1. uyo-legacy-ai-audit\nScan APIs, Risk L0-L3,\nPermissions & Effort"] --> B{"Human Sign-Off Gate\nApprove Scope, RBAC & HITL"}
+    B -->|Approved| C["2. uyo-mcp-tool-standard\nDesign Coarse-Grained\nMCP Tool Contracts"]
+    C --> D["3. uyo-legacy-api-adapter\nNon-Invasive Adapter Layer\nOBO Auth · HITL Token · Audit"]
+    C --> E["4. uyo-native-ai-workbench\nExtract UI Tokens & Build\nNative-Style Chat + HITL Cards"]
+    D --> F["Governed AI Business System"]
+    E --> F
+```
+
+---
+
+## Included Skills
+
+| Skill | Role | Standalone Install |
+| :--- | :--- | :--- |
+| **`uyo-legacy-to-ai`** | **Master Orchestrator** — runs the full 4-phase transformation with mandatory human confirmation gates | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-to-ai` |
+| **`uyo-legacy-ai-audit`** | Read-only API inventory, `L0`–`L3` risk & HITL classification, internal permission checklist, effort estimation + OpenAPI scanner script | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-ai-audit` |
+| **`uyo-mcp-tool-standard`** | Business MCP tool naming, coarse-grained aggregation, Schema/pagination/truncation rules, structured error contract + manifest validator | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-mcp-tool-standard` |
+| **`uyo-legacy-api-adapter`** | Non-invasive intermediate Adapter classes with OBO user auth, RBAC/scope checks, PII redaction, server-side HITL confirmation tokens (`TS / Java / Python / Go`) | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-api-adapter` |
+| **`uyo-native-ai-workbench`** | Design-token extraction + mandatory UI Style Preview Gate (`H1–H3` homepage & `B1–B3` floating page-ref presets) + AI dialog (model/thinking/web-search) & admin Model Provider Config page | `npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-native-ai-workbench` |
+
+---
+
+## Installation
+
+Install the full suite with the [Agent Skills CLI](https://skills.sh) (works with Antigravity, Claude Code, Cursor, Codex, GitHub Copilot, Cindy, etc.):
+
+```bash
+npx skills add uyo-ai/uyo-legacy-to-ai-skills
+```
+
+Or install globally across all projects:
+
+```bash
+npx skills add uyo-ai/uyo-legacy-to-ai-skills -g
+```
+
+Or install only the skill you need:
+
+```bash
+npx skills add uyo-ai/uyo-legacy-to-ai-skills --skill uyo-legacy-ai-audit
+```
+
+---
+
+## Quick Start
+
+### 1. Run the Full Transformation (Recommended)
+
+In your existing business repository, prompt your coding agent:
+
+> "Use the `uyo-legacy-to-ai` skill to audit this project's order and inventory APIs, evaluate permission and confirmation requirements, estimate effort, and wait for my sign-off before generating the adapter layer and native-style AI workbench."
+
+The agent will:
+1. Detect your backend framework, auth mechanism, API specs, and frontend UI kit.
+2. Produce an **Assessment & Sign-Off Report** (see [examples/order-system/assessment-report.md](./examples/order-system/assessment-report.md)).
+3. **Stop and wait** for you to approve/edit the tool list, risk tiers, permission rules, and effort estimate.
+4. Generate the standardized MCP tool manifest, non-invasive adapter classes, tests, and native-style workbench UI.
+
+### 2. Run the Bundled Helper Scripts Directly
+
+Requires Node.js >= 18 (zero external dependencies):
+
+```bash
+# Scan an OpenAPI/Swagger JSON file and output a draft L0-L3 risk & effort table
+node skills/uyo-legacy-ai-audit/scripts/scan-openapi.mjs examples/order-system/openapi.sample.json
+
+# Validate a generated tool & adapter manifest against security/HITL/permission policies
+node skills/uyo-mcp-tool-standard/scripts/validate-manifest.mjs examples/order-system/tool-manifest.sample.json
+
+# Run the 8-stage Adapter CLI demo
+npm run demo
+
+# Run built-in script tests
+npm test
+```
+
+---
+
+## Risk & Human-in-the-Loop (HITL) Model
+
+| Tier | Operation Type | Auth Requirement | Human Confirmation | Default Policy |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0** | Public / dictionary read-only | Authenticated session | Not required | Auto-execute |
+| **L1** | User/tenant-scoped business read | Mandatory OBO user token + RBAC + data scope | Not required | Auto-execute with truncation & PII redaction |
+| **L2** | Single-record write / workflow transition | Mandatory OBO user token + RBAC + idempotency key | **Mandatory** (UI card + server confirmation token) | Pause for user approval |
+| **L3** | Delete, batch mutation, financial/payout, RBAC/role change | OBO user token + strict policy | **Blocked by default** (explicit opt-in + dual approval + audit) | Deny unless explicitly approved |
+
+---
+
+## Repository Structure
+
+```text
+uyo-legacy-to-ai-skills/
+├── .github/
+│   ├── workflows/ci.yml       # Automated CI (Node 18/20/22 tests, manifest & link checks)
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── ISSUE_TEMPLATE/        # Bug, Feature & New Adapter Template forms
+├── README.md
+├── README.zh-CN.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+├── CODE_OF_CONDUCT.md
+├── LICENSE
+├── package.json
+├── skills/
+│   ├── uyo-legacy-to-ai/
+│   ├── uyo-legacy-ai-audit/
+│   ├── uyo-mcp-tool-standard/
+│   ├── uyo-legacy-api-adapter/
+│   └── uyo-native-ai-workbench/
+├── docs/
+│   └── assets/                # Brand mark, creative hero banner & preview screenshots
+├── examples/
+│   └── order-system/          # OpenAPI sample, report, manifest, CLI demo & HTML workbench demo
+└── tests/
+```
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#uyo-ai/uyo-legacy-to-ai-skills&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=uyo-ai/uyo-legacy-to-ai-skills&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=uyo-ai/uyo-legacy-to-ai-skills&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=uyo-ai/uyo-legacy-to-ai-skills&type=Date" />
+ </picture>
+</a>
+
+---
+
+## Contributing & Security
+
+Contributions for additional backend Adapter templates (e.g., .NET, PHP/Laravel, Ruby on Rails, Rust), frontend UI kit checklists, or OpenAPI/RPC scanners are warmly welcome!
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for branching, commit conventions, and our PR checklist.
+- Read [SECURITY.md](./SECURITY.md) for responsible disclosure and our non-negotiable OBO/HITL/secret boundaries.
+- Read [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) for community expectations.
+
+If this skill suite helps modernize your business system, consider giving it a **Star** so more teams can find it!
+
+## License
+
+[MIT](./LICENSE) © 2026 uyo (uyo-ai)

@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const TOOL_NAME_RE = /^[a-z][a-z0-9_]{2,47}$/;
+const VALID_TIERS = new Set(['L0', 'L1', 'L2', 'L3']);
+const VALID_AUTH_MODES = new Set(['session', 'obo_user']);
+const VALID_SCOPES = new Set(['public', 'self', 'department', 'tenant', 'org']);
+const VALID_HITL_MODES = new Set(['none', 'confirm_card', 'dual_approval']);
+const FORBIDDEN_CALLER_PROPS = new Set([
+  'currentUserId', 'current_user_id', 'operatorId', 'operator_id',
+  'callerUserId', 'caller_user_id', 'authToken', 'auth_token', 'accessToken', 'access_token',
+]);
+
+export function validateToolManifest(manifest) {
+  const errors = [];
+  const warnings = [];
+
+  if (!manifest || typeof manifest !== 'object') {
+    return { valid: false, errors: ['Manifest root must be a JSON object'], warnings };
+  }
+  if (typeof manifest.schemaVersion !== 'string' || !manifest.schemaVersion.trim()) {
+    errors.push('Missing required string field: schemaVersion');
+  }
+  if (typeof manifest.systemName !== 'string' || !manifest.systemName.trim()) {
+    errors.push('Missing required string field: systemName');
+  }
+  if (!Array.isArray(manifest.tools) || manifest.tools.length === 0) {
+    errors.push('Manifest must contain a non-empty "tools" array');
+    return { valid: false, errors, warnings };
+  }
+  if (manifest.tools.length > 40) {
+    warnings.push(`Tool catalog has ${manifest.tools.length} tools (> 40). Consider grouping by role/domain to avoid LLM tool-selection degradation.`);
+  }
+
+  const seenNames = new Set();
+
+  for (let i = 0; i < manifest.tools.length; i += 1) {
+    const tool = manifest.tools[i];
+    const prefix = `tools[${i}]${tool?.name ? ` (${tool.name})` : ''}`;
+
+    if (!tool || typeof tool !== 'object') {
+      errors.push(`${prefix}: tool entry must be an object`);
+      continue;
+    }
+
+    if (typeof tool.name !== 'string' || !TOOL_NAME_RE.test(tool.name)) {
+      errors.push(`${prefix}: invalid tool name (must match ${TOOL_NAME_RE})`);
+    } else if (seenNames.has(tool.name)) {
+      errors.push(`${prefix}: duplicate tool name "${tool.name}"`);
+    } else {
+      seenNames.add(tool.name);
+    }
+
+    if (typeof tool.description !== 'string' || tool.description.trim().length < 10) {
+      errors.push(`${prefix}: description must be a clear string (>= 10 chars)`);
+    }
+
+    if (!Array.isArray(tool.legacyEndpoints) || tool.legacyEndpoints.length === 0) {
+      errors.push(`${prefix}: legacyEndpoints must be a non-empty array tracing back to source API(s)`);
+    }
+
+    if (!VALID_TIERS.has(tool.riskTier)) {
+      errors.push(`${prefix}: riskTier must be one of L0, L1, L2, L3`);
+    }
+
+    if (!VALID_AUTH_MODES.has(tool.authMode)) {
+      errors.push(`${prefix}: authMode must be "obo_user" or "session" (shared admin tokens are forbidden)`);
+    } else if (tool.riskTier !== 'L0' && tool.authMode !== 'obo_user') {
+      errors.push(`${prefix}: riskTier ${tool.riskTier} requires authMode "obo_user"`);
+    }
+
+    if (!VALID_SCOPES.has(tool.dataScope)) {
+      errors.push(`${prefix}: dataScope must be one of public, self, department, tenant, org`);
+    }
+
+    if (['L1', 'L2', 'L3'].includes(tool.riskTier)) {
+      if (!Array.isArray(tool.requiredPermissions) || tool.requiredPermissions.length === 0) {
+        errors.push(`${prefix}: riskTier ${tool.riskTier} must declare non-empty requiredPermissions`);
+      }
+    }
+
+    const hitl = tool.hitl;
+    if (!hitl || typeof hitl !== 'object' || typeof hitl.required !== 'boolean' || !VALID_HITL_MODES.has(hitl.mode)) {
+      errors.push(`${prefix}: hitl must specify { required: boolean, mode: "none" | "confirm_card" | "dual_approval" }`);
+    } else {
+      if (tool.riskTier === 'L2') {
+        if (!hitl.required || hitl.mode === 'none') {
+          errors.push(`${prefix}: L2 mutation tool MUST require HITL confirmation (mode: "confirm_card" or "dual_approval")`);
+        }
+        if (!Array.isArray(hitl.summaryFields) || hitl.summaryFields.length === 0) {
+          errors.push(`${prefix}: L2 tool must declare hitl.summaryFields for the confirmation card`);
+        }
+      }
+      if (tool.riskTier === 'L3') {
+        if (!hitl.required || hitl.mode !== 'dual_approval') {
+          errors.push(`${prefix}: L3 high-risk tool MUST require hitl.mode = "dual_approval"`);
+        }
+        if (tool.explicitlyApproved !== true) {
+          errors.push(`${prefix}: L3 tool is denied by default unless explicitlyApproved === true after security sign-off`);
+        }
+      }
+    }
+
+    if (['L2', 'L3'].includes(tool.riskTier)) {
+      if (tool.auditLog !== true) {
+        errors.push(`${prefix}: ${tool.riskTier} tool must enable auditLog: true`);
+      }
+      if (tool.idempotent !== true) {
+        errors.push(`${prefix}: ${tool.riskTier} tool must declare idempotent: true`);
+      }
+    }
+
+    const budget = tool.outputBudget;
+    if (!budget || typeof budget !== 'object' || typeof budget.maxBytes !== 'number' || budget.maxBytes <= 0 || budget.maxBytes > 32768) {
+      errors.push(`${prefix}: outputBudget.maxBytes must be a number in (0, 32768]`);
+    }
+    if (tool.isListQuery === true) {
+      if (!budget || typeof budget.maxItems !== 'number' || budget.maxItems <= 0 || budget.maxItems > 50) {
+        errors.push(`${prefix}: list tool must enforce outputBudget.maxItems in (0, 50]`);
+      }
+    }
+
+    const schema = tool.inputSchema;
+    if (!schema || typeof schema !== 'object' || schema.type !== 'object') {
+      errors.push(`${prefix}: inputSchema must be a JSON Schema with type: "object"`);
+    } else {
+      if (schema.additionalProperties !== false) {
+        errors.push(`${prefix}: inputSchema must set additionalProperties: false`);
+      }
+      const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+      for (const propName of Object.keys(props)) {
+        if (FORBIDDEN_CALLER_PROPS.has(propName)) {
+          errors.push(`${prefix}: inputSchema must NOT accept caller identity/token field "${propName}" from LLM`);
+        }
+      }
+      if (['L2', 'L3'].includes(tool.riskTier) && !('confirmationToken' in props)) {
+        errors.push(`${prefix}: ${tool.riskTier} tool inputSchema must accept optional "confirmationToken" for server-side HITL verification`);
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors, warnings };
+}
+
+function runCli() {
+  const args = process.argv.slice(2);
+  if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+    console.log('Usage: node validate-manifest.mjs <tool-manifest.json>');
+    process.exit(args.length === 0 ? 1 : 0);
+  }
+  const filePath = path.resolve(args[0]);
+  const manifest = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const result = validateToolManifest(manifest);
+
+  for (const warn of result.warnings) {
+    console.warn(`[WARN] ${warn}`);
+  }
+  if (!result.valid) {
+    for (const err of result.errors) {
+      console.error(`[ERROR] ${err}`);
+    }
+    console.error(`Manifest validation FAILED with ${result.errors.length} error(s).`);
+    process.exit(1);
+  }
+  console.log(`Manifest validation PASSED (${manifest.tools.length} tool(s), ${result.warnings.length} warning(s)).`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runCli();
+}

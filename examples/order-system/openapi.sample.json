@@ -1,0 +1,92 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Sample Order & Inventory Management API",
+    "version": "1.2.0"
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthCheck",
+        "summary": "Liveness probe",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/api/v1/dicts/order-statuses": {
+      "get": {
+        "operationId": "listOrderStatuses",
+        "tags": ["dictionary"],
+        "summary": "List static order status dictionary values",
+        "security": [],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/api/v1/orders": {
+      "get": {
+        "operationId": "listOrders",
+        "tags": ["orders"],
+        "summary": "Query paginated sales orders for the current tenant",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderNo": { "type": "string" },
+                    "customerName": { "type": "string" },
+                    "customerPhone": { "type": "string" },
+                    "totalAmount": { "type": "number" },
+                    "status": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createOrderDraft",
+        "tags": ["orders"],
+        "summary": "Create a draft sales order",
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/api/v1/orders/{orderNo}": {
+      "get": {
+        "operationId": "getOrderDetail",
+        "tags": ["orders"],
+        "summary": "Get full detail of a single order",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "delete": {
+        "operationId": "deleteOrder",
+        "tags": ["orders"],
+        "summary": "Permanently delete an order record",
+        "responses": { "204": { "description": "Deleted" } }
+      }
+    },
+    "/api/v1/orders/{orderNo}/approve": {
+      "post": {
+        "operationId": "approveOrder",
+        "tags": ["orders"],
+        "summary": "Approve a pending sales order",
+        "responses": { "200": { "description": "Approved" } }
+      }
+    },
+    "/api/v1/orders/batch-refund": {
+      "post": {
+        "operationId": "batchRefundOrders",
+        "tags": ["orders", "finance"],
+        "summary": "Trigger batch refund payout for multiple orders",
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [18, 20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Run unit tests (skill frontmatter, OpenAPI scanner, manifest validator)
+        run: npm test
+
+      - name: Validate sample tool manifest
+        run: npm run validate:examples
+
+      - name: Run 8-stage Adapter CLI demo
+        run: npm run demo
+
+      - name: Audit relative Markdown links
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            function walk(dir, acc = []) {
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (e.name === "node_modules" || e.name === ".git") continue;
+                const full = path.join(dir, e.name);
+                if (e.isDirectory()) walk(full, acc);
+                else if (e.name.endsWith(".md")) acc.push(full);
+              }
+              return acc;
+            }
+            let broken = 0;
+            for (const file of walk(".")) {
+              const txt = fs.readFileSync(file, "utf8");
+              const re = /!?\[[^\]]*\]\(([^)]+)\)/g;
+              let m;
+              while ((m = re.exec(txt))) {
+                const href = m[1].split("#")[0];
+                if (!href || /^https?:|^mailto:/.test(href)) continue;
+                if (!fs.existsSync(path.resolve(path.dirname(file), href))) {
+                  console.error("Broken link:", file, "->", href);
+                  broken++;
+                }
+              }
+            }
+            if (broken > 0) process.exit(1);
+            console.log("All relative Markdown links verified.");
+          '
